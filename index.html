@@ -156,6 +156,9 @@ async function showPhoto(id){const m=modal('Ảnh',()=>h('div',null,h('div',{cla
 const outletOk=(t,o)=>norm(o)==='tat ca'||norm(t).startsWith(norm(o));
 function activeProgs(c,date){return c?D.programs.filter(p=>p.start<=date&&date<=p.end&&p.outlets.some(o=>outletOk(c.outlet,o))):[]}
 function allocate(items,q,free){const rows=items.map(([s,n],i)=>{const ex=n*free/q,fl=Math.floor(ex+1e-9);return{s,n,i,fl,rem:ex-fl}});let left=free-rows.reduce((a,r)=>a+r.fl,0);[...rows].sort((a,b)=>b.rem-a.rem||b.n-a.n||a.i-b.i).slice(0,Math.max(0,left)).forEach(r=>r.fl++);const out=[];rows.forEach(r=>{for(let k=0;k<r.fl;k++)out.push(r.s)});return out}
+function bundleSkus(g){const nb=norm(g.bundle||'');return Object.values(P).filter(p=>p.price&&nb.includes(norm(p.brand))&&nb.includes(norm(String(p.pack||'').split('/')[0]))).map(p=>p.sku)}
+function bunAlloc(bs,bq,o){if(o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).every(s=>bs.includes(s))){const r={};Object.keys(o).forEach(s=>{r[s]=Math.max(0,Math.floor(+o[s]||0))});return r}
+ const r={},b=Math.floor(bq/bs.length),x=bq%bs.length;bs.forEach((s,i)=>{const n=b+(i<x?1:0);if(n)r[s]=n});return r}
 function calc(cart,c,date,ov){
  const lines=[];let gross=0;
  Object.keys(cart).forEach(sku=>{const q=cart[sku];if(q>0&&P[sku]&&P[sku].price){const a=P[sku].price*q;gross+=a;lines.push({sku,name:pname(P[sku]),qty:q,price:P[sku].price,amount:a})}});
@@ -167,7 +170,7 @@ function calc(cart,c,date,ov){
   groups.push({g,q,free,units,mem,bq,need:q%g.buy?g.buy-q%g.buy:0});
   const by={};units.forEach(s=>by[s]=(by[s]||0)+1);
   Object.keys(by).forEach(s=>gifts.push({type:'MAIN',group:g.id,prog:g.prog,sku:s,name:pname(P[s]),qty:by[s]}));
-  if(bq>0)gifts.push({type:'BUNDLE',group:g.id,prog:g.prog,name:g.bundle,qty:bq})});
+  if(bq>0){const bs=bundleSkus(g),gr=groups[groups.length-1];if(!bs.length)gifts.push({type:'BUNDLE',group:g.id,prog:g.prog,name:g.bundle,qty:bq});else{const bu=bunAlloc(bs,bq,ov&&ov['B:'+g.id]);gr.bs=bs;gr.bun=bu;gr.bunOk=Object.values(bu).reduce((a,b)=>a+b,0)===bq;Object.keys(bu).forEach(s=>{if(bu[s]>0)gifts.push({type:'BUNDLE',group:g.id,prog:g.prog,sku:s,name:g.bundle+' – '+(P[s].frag||''),qty:bu[s]})})}}});
  progs.forEach(p=>{if(p.type==='OUTLET_ORDER_GIFT'&&p.giftSku&&P[p.giftSku]&&lines.length>0)gifts.push({type:'MAIN',group:'',prog:p.code,sku:p.giftSku,name:pname(P[p.giftSku]),qty:p.giftQty||1,orderGift:true})});
  return{lines,gross,groups,gifts,progs}}
 function groupOf(sku,c,date){const pc=new Set(activeProgs(c,date).map(p=>p.code));return D.groups.find(g=>pc.has(g.prog)&&g.skus.includes(sku))}
@@ -861,12 +864,16 @@ function reviewOrder(){
    h('div',{class:'card'},r.lines.map(l=>h('div',{class:'row sp sm',style:'padding:3px 0'},h('div',{class:'grow'},`${l.qty} × ${l.name}`),h('div',null,money(l.amount)))),h('div',{class:'row sp b',style:'margin-top:8px;border-top:1px solid var(--line);padding-top:8px'},h('div',null,'Tổng tiền hàng'),h('div',null,money(r.gross)))),
    r.groups.some(x=>x.free>0||x.bq>0)&&h('div',{class:'card'},h('div',{class:'b'},'Quà tặng theo CTKM'),r.groups.map(x=>h('div',{style:'margin-top:8px'},h('div',{class:'sm mute'},`${x.g.name} · mua ${x.q}`),
      x.free>0&&x.units.map((u,i)=>h('div',{class:'row',style:'margin-top:4px'},h('span',{class:'chip ok'},'Tặng 1'),h('select',{'aria-label':'Chọn mùi quà',onchange:e=>{const arr=x.units.slice();arr[i]=e.target.value;S.giftOv[x.g.id]=arr;m.refresh()}},x.g.skus.filter(s=>P[s]&&P[s].price).map(s=>h('option',{value:s,selected:s===u},pname(P[s])))))),
-     x.bq>0&&h('div',{class:'row',style:'margin-top:4px'},h('span',{class:'chip info'},'Quà kèm'),h('div',{class:'sm'},`${x.bq} × ${x.g.bundle} (quấn sẵn)`))))),
+     x.bq>0&&(x.bs&&x.bs.length?h('div',{style:'margin-top:6px'},
+   h('div',{class:'row sp'},h('span',null,h('span',{class:'chip info'},'Quà kèm'),' ',h('span',{class:'sm'},`${x.bq} × ${x.g.bundle} (quấn sẵn) – chọn mùi`)),h('span',{class:'sm b',style:x.bunOk?'':'color:var(--bad)'},`${Object.values(x.bun).reduce((a,b)=>a+b,0)}/${x.bq}`)),
+   x.bs.map(s=>{const n=x.bun[s]||0,tot=Object.values(x.bun).reduce((a,b)=>a+b,0),set=v=>{const o={...x.bun};o[s]=v;S.giftOv['B:'+x.g.id]=o;m.refresh()};
+    return h('div',{class:'row sp',style:'padding:3px 0'},h('div',{class:'sm grow'},P[s].frag),h('div',{class:'row',style:'gap:8px;align-items:center'},h('button',{class:'s',disabled:n<=0,'aria-label':'Giảm',onclick:()=>set(n-1)},'−'),h('b',{style:'min-width:22px;text-align:center'},n),h('button',{class:'s',disabled:tot>=x.bq,'aria-label':'Tăng',onclick:()=>set(n+1)},'+')))})
+  ):h('div',{class:'row',style:'margin-top:4px'},h('span',{class:'chip info'},'Quà kèm'),h('div',{class:'sm'},`${x.bq} × ${x.g.bundle} (quấn sẵn)`)))))),
    r.gifts.some(g=>g.orderGift)&&h('div',{class:'card'},h('div',{class:'b'},'Quà theo đơn'),r.gifts.filter(g=>g.orderGift).map(g=>h('div',{class:'row',style:'margin-top:4px'},h('span',{class:'chip ok'},'Tặng'),h('div',{class:'sm'},`${g.qty} × ${g.name}`)))),
    h('label',null,'Ghi chú đơn'),h('textarea',{oninput:e=>S.note=e.target.value},S.note),
-   h('div',{style:'margin-top:12px'},h('button',{class:'p',style:'width:100%',disabled:!S.db,onclick:async()=>{const id='DH'+TODAY.slice(2).replace(/-/g,'')+'-'+Math.random().toString(36).slice(2,6).toUpperCase();
+   h('div',{style:'margin-top:12px'},h('button',{class:'p',style:'width:100%',disabled:!S.db||r.groups.some(x=>x.bq>0&&x.bunOk===false),onclick:async()=>{const id='DH'+TODAY.slice(2).replace(/-/g,'')+'-'+Math.random().toString(36).slice(2,6).toUpperCase();
      const doc={id,date:TODAY,createdAt:new Date().toISOString(),repId:S.rep.id,repName:S.rep.name,custId:c.id,custName:c.name,outlet:c.outlet,lines:r.lines,gifts:r.gifts,programs:r.progs.map(p=>p.code),gross:r.gross,status:'Pending',delivery:'NotDelivered',payment:'Unpaid',note:S.note,visitId:S.visitId||null};
-     try{await S.db.doc('orders/'+id).set(doc);putLocal(S.orders,doc);const back=!!S.visitId;S.cart={};S.cust=null;S.note='';S.giftOv={};S.visitId=null;m.close();S.tab=back?'home':'orders';draw();window.scrollTo(0,0);toast('Đã gửi đơn '+id+(back?' – bấm điểm đang ghé để check-out':' – chờ admin duyệt'))}catch(e){toast(errMsg(e))}}},'Gửi đơn chờ duyệt'),!S.db&&h('div',{class:'sm mute'},'Cần kết nối database để gửi đơn.')))});return m}
+     try{await S.db.doc('orders/'+id).set(doc);putLocal(S.orders,doc);const back=!!S.visitId;S.cart={};S.cust=null;S.note='';S.giftOv={};S.visitId=null;m.close();S.tab=back?'home':'orders';draw();window.scrollTo(0,0);toast('Đã gửi đơn '+id+(back?' – bấm điểm đang ghé để check-out':' – chờ admin duyệt'))}catch(e){toast(errMsg(e))}}},'Gửi đơn chờ duyệt'),r.groups.some(x=>x.bq>0&&x.bunOk===false)&&h('div',{class:'sm',style:'color:var(--bad);margin-top:6px'},'Chia mùi quà kèm cho đủ số lượng rồi mới gửi được.'),!S.db&&h('div',{class:'sm mute'},'Cần kết nối database để gửi đơn.')))});return m}
 
 /* --- orders --- */
 function orderCard(o){
