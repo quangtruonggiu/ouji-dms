@@ -162,7 +162,7 @@ function calc(cart,c,date,ov){
  const progs=activeProgs(c,date),pc=new Set(progs.map(p=>p.code)),groups=[],gifts=[];
  D.groups.forEach(g=>{if(!pc.has(g.prog))return;const mem=g.skus.filter(s=>cart[s]>0&&P[s]);const q=mem.reduce((a,s)=>a+cart[s],0);if(!q)return;
   const free=Math.floor(q/g.buy)*g.free;let units=free>0?allocate(mem.map(s=>[s,cart[s]]),q,free):[];
-  const o=ov&&ov[g.id];if(free>0&&o&&o.length===free&&o.every(s=>mem.includes(s)))units=o.slice();
+  const o=ov&&ov[g.id];if(free>0&&o&&o.length===free&&o.every(s=>g.skus.includes(s)&&P[s]&&P[s].price))units=o.slice();
   const bq=g.bundle?(g.basis==='MAIN_PLUS_FREE'?q+free:q):0;
   groups.push({g,q,free,units,mem,bq,need:q%g.buy?g.buy-q%g.buy:0});
   const by={};units.forEach(s=>by[s]=(by[s]||0)+1);
@@ -408,7 +408,7 @@ function custStats(){const ym=ymNow(),m={};
  return m}
 function custOrdersCard(c){const ls=myOrders().filter(o=>o.custId===c.id).slice(0,6),st=custStats()[c.id];
  return h('div',{class:'card',style:'margin-top:8px'},h('div',{class:'b'},'Đơn gần đây'),
-  st?h('div',{class:'sm mute',style:'margin:2px 0 6px'},`${st.n} đơn · tổng ${money(st.all)} (trừ đơn từ chối)`):null,
+  st?h('div',{class:'sm mute',style:'margin:2px 0 6px'},`${st.n} đơn · tổng ${money(st.all)}`):null,
   !ls.length?h('div',{class:'sm mute'},'Chưa có đơn nào.'):ls.map(o=>h('div',{class:'row sp',style:'padding:3px 0;border-top:1px solid var(--line)'},
    h('span',{class:'sm'},fmtD(o.date),' ',h('span',{class:'chip '+(o.status==='Approved'?'ok':o.status==='Rejected'?'bad':'warn')},o.status==='Approved'?'Đã duyệt':o.status==='Rejected'?'Từ chối':'Chờ duyệt')),
    h('span',{class:'sm b'},money(o.gross||0)))))}
@@ -416,8 +416,8 @@ function custDetail(c){
  const rv=custRev(c.id),rep=R[c.rep],vs=S.visits.filter(v=>v.custId===c.id).sort((a,b)=>(b.checkInAt||'').localeCompare(a.checkInAt||''));
  const row=(k,v)=>v?h('div',{class:'row sp',style:'padding:3px 0'},h('span',{class:'mute sm'},k),h('span',{class:'sm',style:'text-align:right'},v)):null;
  const m=modal(c.name,m=>h('div',null,
-  h('div',{class:'card'},row('Mã KH',c.id),row('Địa chỉ',[c.addr,c.ward,c.dist].filter(Boolean).join(', ')),row('Số điện thoại',c.phone),row('Mã số thuế',c.mst),row('Mô hình',c.outlet),row('Sales phụ trách',rep?rep.name:c.rep),row('Mức ưu tiên',c.pri),row('Tần suất ghé',c.freq),row('Mã tuyến',c.route),row('Trạng thái',c.status),row('Ghi chú',c.note),row('Ngày giờ tạo',c.createdAt?(/^\d{4}-/.test(c.createdAt)?fmtDT(c.createdAt):c.createdAt):''),row('Người tạo',c.by),row('Toạ độ',c.gps?c.gps+(c.gpsSrc?' ('+c.gpsSrc+')':''):'Chưa có')),
-  h('div',{class:'card',style:'margin-top:8px'},h('div',{class:'b'},'Doanh số (đơn chưa bị từ chối)'),rv.map((x,i)=>h('div',{class:'row sp',style:'padding:3px 0'},h('span',{class:'sm mute'},i?('Tháng '+x[0].slice(5)+'/'+x[0].slice(0,4)):('Tháng này (MTD) '+x[0].slice(5)+'/'+x[0].slice(0,4))),h('span',{class:'sm b'},money(x[1])))),
+  h('div',{class:'card'},row('Mã KH',c.id),row('Địa chỉ',[c.addr,c.ward,c.dist].filter(Boolean).join(', ')),row('Số điện thoại',c.phone?h('a',{href:'tel:'+String(c.phone).replace(/[^0-9+]/g,''),style:'color:var(--acc);font-weight:600'},c.phone):h('span',{class:'mute'},'Chưa có')),row('Mã số thuế',c.mst),row('Mô hình',c.outlet),row('Sales phụ trách',rep?rep.name:c.rep),row('Mức ưu tiên',c.pri),row('Tần suất ghé',c.freq),row('Mã tuyến',c.route),row('Trạng thái',c.status),row('Ghi chú',c.note),row('Ngày giờ tạo',c.createdAt?(/^\d{4}-/.test(c.createdAt)?fmtDT(c.createdAt):c.createdAt):''),row('Người tạo',c.by)),
+  h('div',{class:'card',style:'margin-top:8px'},h('div',{class:'b'},'Doanh số'),rv.map((x,i)=>h('div',{class:'row sp',style:'padding:3px 0'},h('span',{class:'sm mute'},i?('Tháng '+x[0].slice(5)+'/'+x[0].slice(0,4)):('Tháng này (MTD) '+x[0].slice(5)+'/'+x[0].slice(0,4))),h('span',{class:'sm b'},money(x[1])))),
    vs.length?h('div',{class:'sm mute',style:'margin-top:6px'},`Ghé gần nhất: ${fmtDT(vs[0].checkInAt)} · tổng ${vs.length} lượt`):h('div',{class:'sm mute',style:'margin-top:6px'},'Chưa có lượt ghé nào.')),
   custOrdersCard(c),
   h('div',{class:'row',style:'margin-top:10px;flex-wrap:wrap;gap:8px'},!isAdmin()&&h('button',{class:'p',onclick:()=>{m.close();S.cust=c.id;S.tab='new';draw();window.scrollTo(0,0)}},'Tạo đơn'),aBtn(pinUrl(c),'Xem pin','s'),aBtn(dirUrl(c),'Chỉ đường','s'),c.isNew&&c.state==='new'&&h('button',{class:'p',onclick:()=>{m.close();newCustModal(()=>{},c)}},'Sửa thông tin')),
@@ -860,7 +860,7 @@ function reviewOrder(){
   return h('div',null,h('div',{class:'card'},h('div',{class:'b'},c.name),h('div',{class:'sm mute'},fmtD(TODAY)+' · '+S.rep.name)),
    h('div',{class:'card'},r.lines.map(l=>h('div',{class:'row sp sm',style:'padding:3px 0'},h('div',{class:'grow'},`${l.qty} × ${l.name}`),h('div',null,money(l.amount)))),h('div',{class:'row sp b',style:'margin-top:8px;border-top:1px solid var(--line);padding-top:8px'},h('div',null,'Tổng tiền hàng'),h('div',null,money(r.gross)))),
    r.groups.some(x=>x.free>0||x.bq>0)&&h('div',{class:'card'},h('div',{class:'b'},'Quà tặng theo CTKM'),r.groups.map(x=>h('div',{style:'margin-top:8px'},h('div',{class:'sm mute'},`${x.g.name} · mua ${x.q}`),
-     x.free>0&&x.units.map((u,i)=>h('div',{class:'row',style:'margin-top:4px'},h('span',{class:'chip ok'},'Tặng 1'),h('select',{'aria-label':'Chọn mùi quà',onchange:e=>{const arr=x.units.slice();arr[i]=e.target.value;S.giftOv[x.g.id]=arr;m.refresh()}},x.mem.map(s=>h('option',{value:s,selected:s===u},pname(P[s])))))),
+     x.free>0&&x.units.map((u,i)=>h('div',{class:'row',style:'margin-top:4px'},h('span',{class:'chip ok'},'Tặng 1'),h('select',{'aria-label':'Chọn mùi quà',onchange:e=>{const arr=x.units.slice();arr[i]=e.target.value;S.giftOv[x.g.id]=arr;m.refresh()}},x.g.skus.filter(s=>P[s]&&P[s].price).map(s=>h('option',{value:s,selected:s===u},pname(P[s])))))),
      x.bq>0&&h('div',{class:'row',style:'margin-top:4px'},h('span',{class:'chip info'},'Quà kèm'),h('div',{class:'sm'},`${x.bq} × ${x.g.bundle} (quấn sẵn)`))))),
    r.gifts.some(g=>g.orderGift)&&h('div',{class:'card'},h('div',{class:'b'},'Quà theo đơn'),r.gifts.filter(g=>g.orderGift).map(g=>h('div',{class:'row',style:'margin-top:4px'},h('span',{class:'chip ok'},'Tặng'),h('div',{class:'sm'},`${g.qty} × ${g.name}`)))),
    h('label',null,'Ghi chú đơn'),h('textarea',{oninput:e=>S.note=e.target.value},S.note),
