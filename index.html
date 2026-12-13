@@ -432,8 +432,8 @@ function vCatalog(){const ci=S.catInfo,rs=S.catRes;if(!ci&&!S.catBusy&&!S.catErr
     (rs.warnings||[]).length?h('div',{class:'sm',style:'margin-top:6px'},'Lưu ý:',(rs.warnings||[]).map(w=>h('div',null,'• '+w)),rs.moreWarnings?h('div',null,`…và ${rs.moreWarnings} lưu ý khác`):null):null):
    h('div',{class:'note',style:'margin-top:10px'},h('div',{class:'b'},'Chưa cập nhật vì có lỗi. App vẫn dùng bản cũ. Sửa trong Sheet rồi bấm lại:'),
     h('div',{class:'sm',style:'margin-top:6px'},(rs.errors||[]).map(e=>h('div',null,'• '+e)),rs.more?h('div',null,`…và ${rs.more} lỗi khác`):null))))}
-function vManage(){const T=[['stock','Tồn kho'],['staff','Nhân sự'],['cust','Khách hàng'],['cat','Danh mục']];
- return h('div',null,h('div',{class:'seg'},T.map(x=>h('button',{class:S.mg===x[0]?'on':'',onclick:()=>{S.mg=x[0];draw()}},x[1]))),h('div',{style:'margin-top:10px'},S.mg==='staff'?vStaff():S.mg==='cust'?vCusts():S.mg==='cat'?vCatalog():vStock()))}
+function vManage(){const T=[['stock','Tồn kho'],['staff','Nhân sự'],['sched','Lịch tuyến'],['cust','Khách hàng'],['cat','Danh mục']];
+ return h('div',null,h('div',{class:'seg'},T.map(x=>h('button',{class:S.mg===x[0]?'on':'',onclick:()=>{S.mg=x[0];draw()}},x[1]))),h('div',{style:'margin-top:10px'},S.mg==='staff'?vStaff():S.mg==='sched'?vSched():S.mg==='cust'?vCusts():S.mg==='cat'?vCatalog():vStock()))}
 /* approvals: chỉ admin ghi được (db rules), nên sales không tự duyệt được */
 async function updAppr(o,patch,okMsg){if(!S.db){toast('Cần kết nối database');return}
  const doc={...(S.appr[o.id]||{}),...patch,id:o.id,gross:o.gross,custName:o.custName};
@@ -640,9 +640,23 @@ function shell(){
 /* --- sales: màn đầu "Hôm nay" --- */
 const tgtCfg=()=>(S.cfg||[]).find(x=>x.id==='targets')||{};
 const dayPts=()=>Math.max(1,Math.round(+tgtCfg().dailyPoints)||12);
-const monthTarget=rid=>{const t=tgtCfg();return +((t.monthly||{})[rid])||+t.defaultMonthly||0};
+const schedCfg=()=>(S.cfg||[]).find(x=>x.id==='schedule')||{};
+const effDate=(rid,d)=>{const m=(schedCfg().moves||{})[rid];return(m&&m[d])||d};
+let _sr=null;
+function stopRows(){
+ const sc=schedCfg();if(_sr&&_sr.d===D&&_sr.s===sc)return _sr.r;
+ const rows=D.stops.map(x=>[effDate(x[3],x[0]),x[1],x[2],x[3],x[4],x[5],x[0]]),g={};
+ rows.forEach(r=>{(g[r[0]+'|'+r[3]]=g[r[0]+'|'+r[3]]||[]).push(r)});
+ Object.values(g).forEach(a=>{a.sort((p,q)=>((p[6]!==p[0])-(q[6]!==q[0]))||p[6].localeCompare(q[6])||(p[4]||99)-(q[4]||99));a.forEach((r,i)=>r[4]=i+1)});
+ _sr={d:D,s:sc,r:rows};return rows}
+function dayInfo(date,rid){
+ const d=(schedCfg().days||{})[date]||{},o=d[rid]||d['*'];
+ if(o&&o.pts!=null&&o.pts!=='')return{pts:Math.max(0,Math.round(+o.pts)||0),note:o.note||'',custom:true};
+ const dow=new Date(date+'T00:00:00Z').getUTCDay(),t=tgtCfg();
+ return dow===6?{pts:(t.satPoints!=null&&t.satPoints!==''?Math.max(0,Math.round(+t.satPoints)):6),note:'Thứ 7',custom:false}:{pts:dayPts(),note:'',custom:false}}
+const monthTarget=rid=>{const t=tgtCfg();return +((t.monthly||{})[rid])||+t.defaultMonthly||62400000};
 function repStops(date){
- const stops=D.stops.filter(x=>x[0]===date&&x[3]===S.rep.id).map(x=>({route:x[1],cust:x[2],seq:x[4],note:x[5]})).sort((a,b)=>(a.seq||99)-(b.seq||99));
+ const stops=stopRows().filter(x=>x[0]===date&&x[3]===S.rep.id).map(x=>({route:x[1],cust:x[2],seq:x[4],note:x[5]})).sort((a,b)=>(a.seq||99)-(b.seq||99));
  const have=new Set(stops.map(s=>s.cust));
  S.visits.filter(v=>v.repId===S.rep.id&&v.date===date&&!have.has(v.custId)).forEach(v=>stops.push({route:'',cust:v.custId,seq:null,note:'Ghé thêm ngoài kế hoạch',extra:true}));
  return stops}
@@ -657,7 +671,7 @@ function vHome(){
  const tg=monthTarget(S.rep.id),pct=tg?moRev/tg:0;
  const vm=vmap(),stops=repStops(TODAY),isDone=s=>{const v=vm[`${TODAY}_${s.cust}_${S.rep.id}`];return!!(v&&v.checkOutAt)},isIn=s=>{const v=vm[`${TODAY}_${s.cust}_${S.rep.id}`];return!!(v&&!v.checkOutAt)};
  const planned=stops.filter(s=>!s.extra),extra=stops.filter(s=>s.extra),pDone=planned.filter(isDone).length,eDone=extra.filter(isDone).length,inNow=stops.filter(isIn).length;
- const goal=dayPts(),done=pDone+eDone,needNew=Math.max(0,goal-planned.length),left=Math.max(0,goal-done);
+ const di=dayInfo(TODAY,S.rep.id),goal=di.pts,done=pDone+eDone,needNew=Math.max(0,goal-planned.length),left=Math.max(0,goal-done);
  const next=stops.find(s=>isIn(s)&&C[s.cust])||planned.find(s=>!isDone(s)&&C[s.cust]);
  const mname='tháng '+(+ym.slice(5))+'/'+ym.slice(0,4);
  return h('div',null,
@@ -670,40 +684,81 @@ function vHome(){
     tg?h('div',{class:'t'},`Chỉ tiêu ${money(tg)}`):h('div',{class:'t'},'Admin chưa đặt chỉ tiêu tháng'),
     tg&&h('div',{class:'t'},moRev>=tg?'Đã đạt chỉ tiêu 🎉':`Còn thiếu ${money(tg-moRev)}`),
     h('div',{class:'t'},`${mo.length} đơn trong tháng`)))),
-  h('div',{class:'card'},h('div',{class:'row sp'},h('div',{class:'b'},'Điểm ghé hôm nay'),h('div',{class:'b'},`${done}/${goal}`)),
-   h('div',{class:'pbar'+(done>=goal?' ok':'')},h('i',{style:`width:${Math.min(100,Math.round(done/goal*100))}%`})),
-   h('div',{class:'sm mute'},planned.length?`Tuyến ${pDone}/${planned.length}`:'Hôm nay chưa có tuyến',needNew>0||extra.length?` · Điểm thêm/mới ${eDone}${needNew>0?'/'+needNew:''}`:'',inNow?` · đang ghé ${inNow}`:''),
-   h('div',{class:'sm',style:'margin-top:4px'},done>=goal?'Đủ chỉ tiêu điểm ngày.':(planned.length&&pDone>=planned.length?`Xong tuyến. Còn ${left} điểm mới để đủ ${goal}.`:(needNew>0?`Sau khi xong tuyến, ghé thêm ${needNew} điểm mới để đủ ${goal}.`:`Còn ${left} điểm.`)))),
+  h('div',{class:'card'},h('div',{class:'row sp'},h('div',{class:'b'},'Điểm ghé hôm nay'),h('div',{class:'b'},goal?`${done}/${goal}`:String(done))),
+   di.note?h('div',{class:'sm',style:'color:var(--acc)'},di.note+(goal?` · mục tiêu ${goal} điểm`:' · không tính chỉ tiêu điểm')):null,
+   goal>0?h('div',{class:'pbar'+(done>=goal?' ok':'')},h('i',{style:`width:${Math.min(100,Math.round(done/goal*100))}%`})):null,
+   h('div',{class:'sm mute'},planned.length?`Tuyến ${pDone}/${planned.length}`:'Hôm nay chưa có tuyến',goal>0&&(needNew>0||extra.length)?` · Điểm thêm/mới ${eDone}${needNew>0?'/'+needNew:''}`:'',inNow?` · đang ghé ${inNow}`:''),
+   h('div',{class:'sm',style:'margin-top:4px'},!goal?'Hôm nay không tính chỉ tiêu điểm.':done>=goal?'Đủ chỉ tiêu điểm ngày.':!planned.length?`Chưa có tuyến hôm nay. Ghé điểm mới hoặc ngoài tuyến để đủ ${goal}.`:pDone>=planned.length?`Xong tuyến. Còn ${left} điểm mới để đủ ${goal}.`:needNew>0?`Sau khi xong tuyến, ghé thêm ${needNew} điểm mới để đủ ${goal}.`:`Còn ${left} điểm.`)),
   next&&C[next.cust]?h('div',{class:'card stop',onclick:()=>openVisit(C[next.cust],TODAY,next)},h('div',{class:'seq'},next.seq||'+'),h('div',{class:'grow'},h('div',{class:'sm mute'},isIn(next)?'Đang ghé':'Điểm tiếp theo'),h('div',{class:'b'},C[next.cust].name),h('div',{class:'sm mute'},[C[next.cust].addr,C[next.cust].ward,C[next.cust].dist].filter(Boolean).join(', ')),h('div',{class:'sm'},h('span',{class:'chip acc'},C[next.cust].outlet)))):null,
   h('div',{class:'row',style:'margin-top:6px;flex-wrap:wrap'},h('button',{class:'p',onclick:()=>pickCust(c=>openVisit(c,TODAY,null),'Thêm điểm ghé')},'+ Thêm điểm ghé'),h('button',{onclick:()=>newCustModal(c=>openVisit(c,TODAY,null))},'+ Khách hàng mới')))}
+
+/* --- admin: lịch tuyến (dời tuyến, chỉnh điểm theo ngày) --- */
+const DOW=['CN','T2','T3','T4','T5','T6','T7'];
+const dLabel=d=>DOW[new Date(d+'T00:00:00Z').getUTCDay()]+' '+fmtD(d);
+async function saveSched(mut,msg){
+ const sc=JSON.parse(JSON.stringify(schedCfg()));sc.id='schedule';sc.moves=sc.moves||{};sc.days=sc.days||{};mut(sc);
+ Object.keys(sc.moves).forEach(r=>{if(!Object.keys(sc.moves[r]).length)delete sc.moves[r]});
+ Object.keys(sc.days).forEach(d=>{if(!Object.keys(sc.days[d]).length)delete sc.days[d]});
+ try{await S.db.doc('config/schedule').set(sc);S.cfg=(S.cfg||[]).filter(x=>x.id!=='schedule').concat(sc);toast(msg);draw()}catch(e){toast(errMsg(e))}}
+function vSched(){
+ const sales=D.salesmen.filter(s=>s.role==='Sales');
+ const L=S.sc||(S.sc={rep:(sales[0]||{}).id,date:TODAY,to:addD(TODAY,1),dd:TODAY,who:'*',pts:'',note:''});
+ const rows=stopRows().filter(x=>x[3]===L.rep&&x[0]===L.date).sort((a,b)=>(a[4]||99)-(b[4]||99));
+ const toRows=stopRows().filter(x=>x[3]===L.rep&&x[0]===L.to).length;
+ const move=(from,to)=>{if(!rows.length||!to||to===from)return;saveSched(sc=>{const m=sc.moves[L.rep]=sc.moves[L.rep]||{};const origs=new Set(D.stops.filter(x=>x[3]===L.rep&&effDate(L.rep,x[0])===from).map(x=>x[0]));origs.forEach(o=>{if(o===to)delete m[o];else m[o]=to})},`Đã dời ${rows.length} điểm sang ${fmtD(to)}`);L.date=to;L.to=addD(to,1)};
+ const sc=schedCfg(),moved=[];Object.keys(sc.moves||{}).forEach(r=>{const g={};Object.keys(sc.moves[r]).forEach(o=>{const k=o+'>'+sc.moves[r][o];(g[k]=g[k]||[]).push(o)});Object.keys(g).forEach(k=>{const [o,e]=k.split('>');moved.push({r,o,e,n:D.stops.filter(x=>x[3]===r&&x[0]===o).length})})});
+ moved.sort((a,b)=>a.e.localeCompare(b.e));
+ const days=[];Object.keys(sc.days||{}).sort().forEach(d=>Object.keys(sc.days[d]).forEach(w=>days.push({d,w,v:sc.days[d][w]})));
+ const di=L.who==='*'?dayInfo(L.dd,'*'):dayInfo(L.dd,L.who);
+ return h('div',null,
+  h('div',{class:'card'},h('div',{class:'b'},'Dời tuyến sang ngày khác'),
+   h('div',{class:'sm mute'},'Dùng khi sales bận không đi hết tuyến trong ngày. Toàn bộ điểm của ngày đó được chuyển sang ngày mới, sales thấy ngay trên điện thoại.'),
+   h('label',null,'Sales'),h('select',{onchange:e=>{L.rep=e.target.value;draw()}},sales.map(s=>h('option',{value:s.id,selected:s.id===L.rep},s.name))),
+   h('label',null,'Tuyến của ngày'),h('input',{type:'date',value:L.date,onchange:e=>{L.date=e.target.value;L.to=addD(e.target.value,1);draw()}}),
+   h('div',{class:'sm',style:'margin-top:6px'},rows.length?`${dLabel(L.date)} có ${rows.length} điểm: `+rows.slice(0,8).map(x=>C[x[2]]?C[x[2]].name:x[2]).join(', ')+(rows.length>8?'…':''):`${dLabel(L.date)} chưa có tuyến.`),
+   rows.length?h('div',null,
+    h('label',null,'Dời sang ngày'),h('input',{type:'date',value:L.to,onchange:e=>{L.to=e.target.value;draw()}}),
+    toRows?h('div',{class:'sm mute',style:'margin-top:6px'},`Ngày ${fmtD(L.to)} đã có ${toRows} điểm, các điểm dời sang sẽ xếp phía sau.`):null,
+    h('div',{class:'row',style:'margin-top:10px;flex-wrap:wrap'},h('button',{class:'p',onclick:()=>move(L.date,addD(L.date,1))},'Dời sang ngày mai'),h('button',{onclick:()=>move(L.date,L.to)},'Dời sang '+fmtD(L.to)))):null),
+  moved.length?h('div',{class:'card'},h('div',{class:'b'},'Tuyến đang bị dời'),moved.map(m=>h('div',{class:'row sp',style:'margin-top:8px'},h('div',{class:'sm'},`${(R[m.r]||{}).name||m.r}: ${dLabel(m.o)} → ${dLabel(m.e)} (${m.n} điểm)`),h('button',{class:'s',onclick:()=>saveSched(sc=>{delete sc.moves[m.r][m.o]},'Đã trả tuyến về ngày gốc')},'Trả lại')))):null,
+  h('div',{class:'card'},h('div',{class:'b'},'Số điểm theo ngày'),
+   h('div',{class:'sm mute'},'Mặc định 12 điểm/ngày, thứ 7 là 6 điểm. Ngày đi tiếp NPP hoặc đổi chỉ tiêu thì đặt riêng ở đây (đặt 0 = ngày không tính chỉ tiêu điểm).'),
+   h('label',null,'Ngày'),h('input',{type:'date',value:L.dd,onchange:e=>{L.dd=e.target.value;draw()}}),
+   h('label',null,'Áp dụng cho'),h('select',{onchange:e=>{L.who=e.target.value;draw()}},h('option',{value:'*',selected:L.who==='*'},'Tất cả sales'),sales.map(s=>h('option',{value:s.id,selected:s.id===L.who},s.name))),
+   h('div',{class:'sm mute',style:'margin-top:6px'},`Hiện tại: ${di.pts} điểm${di.note?' · '+di.note:''}${di.custom?' (đã đặt riêng)':''}`),
+   h('label',null,'Số điểm'),h('input',{type:'text',inputmode:'numeric',value:L.pts,placeholder:String(di.pts),oninput:e=>L.pts=e.target.value}),
+   h('label',null,'Ghi chú (VD: Tiếp NPP)'),h('input',{type:'text',value:L.note,placeholder:'Tiếp NPP',oninput:e=>L.note=e.target.value}),
+   h('div',{style:'margin-top:10px'},h('button',{class:'p s',onclick:()=>{const n=parseInt(String(L.pts).trim(),10);if(!isFinite(n)||n<0){toast('Nhập số điểm từ 0 trở lên');return}saveSched(sc=>{const d=sc.days[L.dd]=sc.days[L.dd]||{};d[L.who]={pts:n,note:(L.note||'').trim()}},`Đã đặt ${n} điểm cho ${fmtD(L.dd)}`);L.pts='';L.note=''}},'Lưu cho ngày này'))),
+  days.length?h('div',{class:'card'},h('div',{class:'b'},'Ngày đã đặt riêng'),days.map(x=>h('div',{class:'row sp',style:'margin-top:8px'},h('div',{class:'sm'},`${dLabel(x.d)} · ${x.w==='*'?'Tất cả':(R[x.w]||{}).name||x.w}: ${x.v.pts} điểm${x.v.note?' · '+x.v.note:''}`),h('button',{class:'s',onclick:()=>saveSched(sc=>{delete sc.days[x.d][x.w]},'Đã bỏ')},'Bỏ')))):null)}
 
 /* --- admin: chỉ tiêu tháng và điểm ngày --- */
 function targetsCard(){
  const t=tgtCfg(),sales=D.salesmen.filter(s=>s.role==='Sales');
- if(!S.tg)S.tg={pts:String(t.dailyPoints||12),def:t.defaultMonthly?String(t.defaultMonthly/1e6):'',rep:Object.fromEntries(sales.map(s=>[s.id,(t.monthly||{})[s.id]?String((t.monthly||{})[s.id]/1e6):'']))};
+ if(!S.tg)S.tg={pts:String(t.dailyPoints||12),def:String((t.defaultMonthly||62400000)/1e6),sat:String(t.satPoints!=null?t.satPoints:6),rep:Object.fromEntries(sales.map(s=>[s.id,(t.monthly||{})[s.id]?String((t.monthly||{})[s.id]/1e6):'']))};
  const g=S.tg,num=v=>{const n=parseFloat(String(v).replace(',','.'));return isFinite(n)&&n>0?n:0};
  const inp=(val,on,ph)=>h('input',{type:'text',inputmode:'decimal',value:val,placeholder:ph||'',oninput:e=>on(e.target.value),style:'width:100%'});
  return h('div',{class:'card'},h('div',{class:'b'},'Chỉ tiêu cho sales'),
   h('div',{class:'sm mute'},'Màn "Hôm nay" của sales dùng các số này để vẽ vòng doanh thu tháng và tiến độ điểm ghé.'),
   h('label',null,'Số điểm ghé mỗi ngày (gồm tuyến + điểm mới)'),inp(g.pts,v=>g.pts=v,'12'),
+  h('label',null,'Số điểm ghé ngày thứ 7'),inp(g.sat,v=>g.sat=v,'6'),
   h('label',null,'Chỉ tiêu doanh thu tháng chung (triệu đồng)'),inp(g.def,v=>g.def=v,'VD 150'),
   h('div',{class:'sm mute',style:'margin-top:8px'},'Riêng từng người (để trống = dùng chỉ tiêu chung):'),
   sales.map(s=>h('div',{class:'row',style:'margin-top:6px'},h('div',{style:'width:90px'},s.name),h('div',{class:'grow'},inp(g.rep[s.id]||'',v=>g.rep[s.id]=v,'triệu đồng')))),
   h('div',{style:'margin-top:10px'},h('button',{class:'p s',onclick:async()=>{const monthly={};sales.forEach(s=>{const n=num(g.rep[s.id]);if(n)monthly[s.id]=Math.round(n*1e6)});
-   const doc={id:'targets',dailyPoints:Math.max(1,Math.round(num(g.pts))||12),defaultMonthly:Math.round(num(g.def)*1e6),monthly};
+   const doc={id:'targets',dailyPoints:Math.max(1,Math.round(num(g.pts))||12),defaultMonthly:Math.round(num(g.def)*1e6)||62400000,satPoints:(()=>{const n=parseFloat(String(g.sat).replace(',','.'));return isFinite(n)&&n>=0?Math.round(n):6})(),monthly};
    try{await S.db.doc('config/targets').set(doc);S.cfg=(S.cfg||[]).filter(x=>x.id!=='targets').concat(doc);S.tg=null;toast('Đã lưu chỉ tiêu');draw()}catch(e){toast(errMsg(e))}}},'Lưu chỉ tiêu')))}
 
 /* --- sales: route --- */
-function repDates(){const s=new Set([TODAY]);D.stops.forEach(x=>{if(x[3]===S.rep.id)s.add(x[0])});S.visits.forEach(v=>{if(v.repId===S.rep.id)s.add(v.date)});return[...s].sort().reverse()}
+function repDates(){const s=new Set([TODAY]);stopRows().forEach(x=>{if(x[3]===S.rep.id)s.add(x[0])});S.visits.forEach(v=>{if(v.repId===S.rep.id)s.add(v.date)});return[...s].sort().reverse()}
 function vRoute(){
- const dates=repDates();if(!S.routeDate||!dates.includes(S.routeDate)){const planned=dates.filter(d=>D.stops.some(x=>x[0]===d&&x[3]===S.rep.id));S.routeDate=D.stops.some(x=>x[0]===TODAY&&x[3]===S.rep.id)?TODAY:(planned[0]||TODAY)}
+ const dates=repDates();if(!S.routeDate||!dates.includes(S.routeDate)){const planned=dates.filter(d=>stopRows().some(x=>x[0]===d&&x[3]===S.rep.id));S.routeDate=stopRows().some(x=>x[0]===TODAY&&x[3]===S.rep.id)?TODAY:(planned[0]||TODAY)}
  const date=S.routeDate,vm=vmap();
- const stops=D.stops.filter(x=>x[0]===date&&x[3]===S.rep.id).map(x=>({route:x[1],cust:x[2],seq:x[4],note:x[5]})).sort((a,b)=>(a.seq||99)-(b.seq||99));
+ const stops=stopRows().filter(x=>x[0]===date&&x[3]===S.rep.id).map(x=>({route:x[1],cust:x[2],seq:x[4],note:x[5]})).sort((a,b)=>(a.seq||99)-(b.seq||99));
  const have=new Set(stops.map(s=>s.cust));
  S.visits.filter(v=>v.repId===S.rep.id&&v.date===date&&!have.has(v.custId)).forEach(v=>stops.push({route:'',cust:v.custId,seq:null,note:'Ghé thêm ngoài kế hoạch'}));
  const done=stops.filter(s=>{const v=vm[`${date}_${s.cust}_${S.rep.id}`];return v&&v.checkOutAt}).length;
  return h('div',null,
-  h('div',{class:'row'},h('div',{class:'grow'},h('label',{style:'margin-top:0'},'Ngày tuyến'),h('select',{onchange:e=>{S.routeDate=e.target.value;draw()}},dates.map(d=>h('option',{value:d,selected:d===date},fmtD(d)+(d===TODAY?' (hôm nay)':(D.stops.some(x=>x[0]===d&&x[3]===S.rep.id)?'':' (ngoài KH)')))))),h('div',{class:'r'},h('div',{class:'b',style:'font-size:20px'},`${done}/${stops.length}`),h('div',{class:'sm mute'},'đã xong'))),
+  h('div',{class:'row'},h('div',{class:'grow'},h('label',{style:'margin-top:0'},'Ngày tuyến'),h('select',{onchange:e=>{S.routeDate=e.target.value;draw()}},dates.map(d=>h('option',{value:d,selected:d===date},fmtD(d)+(d===TODAY?' (hôm nay)':(stopRows().some(x=>x[0]===d&&x[3]===S.rep.id)?'':' (ngoài KH)')))))),h('div',{class:'r'},h('div',{class:'b',style:'font-size:20px'},`${done}/${stops.length}`),h('div',{class:'sm mute'},'đã xong'))),
   date!==TODAY&&h('div',{class:'info',style:'margin-top:10px'},`Hôm nay chưa có kế hoạch tuyến, đang xem kế hoạch ngày ${fmtD(date)} để thử.`),
   routeCard(stops,vm,date),h('h2',null,'Điểm ghé'),
   !stops.length&&h('div',{class:'card mute'},'Chưa có điểm ghé nào cho ngày này. Bấm “Thêm điểm ghé”.'),
@@ -872,11 +927,11 @@ function vDash(){
   h('div',{class:'sm mute',style:'margin-top:8px'},'Doanh thu = tổng tiền hàng của các đơn khớp bộ lọc. Chọn “Đơn đã thu tiền” nếu muốn tính theo tiền đã thu.'))}
 
 function vVisits(){
- const dates=[...new Set([TODAY,...D.stops.map(x=>x[0]),...S.visits.map(v=>v.date)])].sort().reverse();
- if(!S.vDate||!dates.includes(S.vDate))S.vDate=dates.find(d=>S.visits.some(v=>v.date===d))||dates.find(d=>D.stops.some(x=>x[0]===d))||TODAY;
+ const dates=[...new Set([TODAY,...stopRows().map(x=>x[0]),...S.visits.map(v=>v.date)])].sort().reverse();
+ if(!S.vDate||!dates.includes(S.vDate))S.vDate=dates.find(d=>S.visits.some(v=>v.date===d))||dates.find(d=>stopRows().some(x=>x[0]===d))||TODAY;
  const date=S.vDate;const vs=S.visits.filter(v=>v.date===date);
  return h('div',null,driveCard(),h('label',{style:'margin-top:0'},'Ngày'),h('select',{onchange:e=>{S.vDate=e.target.value;draw()}},dates.map(d=>h('option',{value:d,selected:d===date},fmtD(d)+(d===TODAY?' (hôm nay)':'')))),
-  D.salesmen.filter(s=>s.role==='Sales').map(s=>{const plan=D.stops.filter(x=>x[0]===date&&x[3]===s.id),mv=vs.filter(v=>v.repId===s.id).sort((a,b)=>(a.checkInAt||'').localeCompare(b.checkInAt||''));
+  D.salesmen.filter(s=>s.role==='Sales').map(s=>{const plan=stopRows().filter(x=>x[0]===date&&x[3]===s.id),mv=vs.filter(v=>v.repId===s.id).sort((a,b)=>(a.checkInAt||'').localeCompare(b.checkInAt||''));
    return h('div',{class:'card',style:'margin-top:10px'},h('div',{class:'row sp'},h('div',{class:'b'},s.name),h('div',{class:'sm mute'},`Kế hoạch ${plan.length} · đã ghé ${mv.length} · xong ${mv.filter(v=>v.checkOutAt).length}`)),
     !mv.length&&h('div',{class:'sm mute',style:'margin-top:6px'},'Chưa có lượt ghé.'),
     mv.map(v=>{const c=C[v.custId];return h('div',{style:'border-top:1px solid var(--line);margin-top:8px;padding-top:8px'},h('div',{class:'row sp'},h('div',{class:'b'},c?c.name:v.custId),h('span',{class:'chip '+(v.checkOutAt?'ok':'info')},v.checkOutAt?v.result:'Đang ghé')),h('div',{class:'sm mute'},`${fmtT(v.checkInAt)}${v.checkOutAt?' → '+fmtT(v.checkOutAt):''}`+(v.distM!=null?` · cách shop ${v.distM} m`:'')+(v.planned?'':' · ngoài kế hoạch')),v.chkIn&&h('div',{style:'margin-top:4px'},h('span',{class:'sm mute'},'In: '),chkChips(v.chkIn)),v.chkOut&&h('div',{style:'margin-top:4px'},h('span',{class:'sm mute'},'Out: '),chkChips(v.chkOut)),v.note&&h('div',{class:'sm'},v.note),h('div',{class:'row',style:'margin-top:4px'},photoBtn('Ảnh check-in',v.photoIn,v.driveIn),photoBtn('Ảnh check-out',v.photoOut,v.driveOut),v.checkInGps&&aBtn(pinLL(v.checkInGps),'Vị trí check-in')))}))}))}
