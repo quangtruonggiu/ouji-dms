@@ -403,6 +403,15 @@ function newCustModal(cb,ex){
 function custRev(id){const ym=ymNow(),y=+ym.slice(0,4),mo=+ym.slice(5);const by={};
  S.orders.filter(o=>o.custId===id&&o.status!=='Rejected').forEach(o=>{const k=(o.date||'').slice(0,7);by[k]=(by[k]||0)+(o.gross||0)});
  const out=[];for(let i=0;i<4;i++){let mm=mo-i,yy=y;while(mm<=0){mm+=12;yy--}const k=yy+'-'+String(mm).padStart(2,'0');out.push([k,by[k]||0])}return out}
+function custStats(){const ym=ymNow(),m={};
+ myOrders().filter(o=>o.status!=='Rejected'&&o.custId).forEach(o=>{const s=m[o.custId]||(m[o.custId]={mtd:0,all:0,n:0,nm:0,last:''});s.all+=o.gross||0;s.n++;if((o.date||'').slice(0,7)===ym){s.mtd+=o.gross||0;s.nm++}if((o.date||'')>s.last)s.last=o.date||''});
+ return m}
+function custOrdersCard(c){const ls=myOrders().filter(o=>o.custId===c.id).slice(0,6),st=custStats()[c.id];
+ return h('div',{class:'card',style:'margin-top:8px'},h('div',{class:'b'},'Đơn gần đây'),
+  st?h('div',{class:'sm mute',style:'margin:2px 0 6px'},`${st.n} đơn · tổng ${money(st.all)} (trừ đơn từ chối)`):null,
+  !ls.length?h('div',{class:'sm mute'},'Chưa có đơn nào.'):ls.map(o=>h('div',{class:'row sp',style:'padding:3px 0;border-top:1px solid var(--line)'},
+   h('span',{class:'sm'},fmtD(o.date),' ',h('span',{class:'chip '+(o.status==='Approved'?'ok':o.status==='Rejected'?'bad':'warn')},o.status==='Approved'?'Đã duyệt':o.status==='Rejected'?'Từ chối':'Chờ duyệt')),
+   h('span',{class:'sm b'},money(o.gross||0)))))}
 function custDetail(c){
  const rv=custRev(c.id),rep=R[c.rep],vs=S.visits.filter(v=>v.custId===c.id).sort((a,b)=>(b.checkInAt||'').localeCompare(a.checkInAt||''));
  const row=(k,v)=>v?h('div',{class:'row sp',style:'padding:3px 0'},h('span',{class:'mute sm'},k),h('span',{class:'sm',style:'text-align:right'},v)):null;
@@ -410,9 +419,35 @@ function custDetail(c){
   h('div',{class:'card'},row('Mã KH',c.id),row('Địa chỉ',[c.addr,c.ward,c.dist].filter(Boolean).join(', ')),row('Số điện thoại',c.phone),row('Mã số thuế',c.mst),row('Mô hình',c.outlet),row('Sales phụ trách',rep?rep.name:c.rep),row('Mức ưu tiên',c.pri),row('Tần suất ghé',c.freq),row('Mã tuyến',c.route),row('Trạng thái',c.status),row('Ghi chú',c.note),row('Ngày giờ tạo',c.createdAt?(/^\d{4}-/.test(c.createdAt)?fmtDT(c.createdAt):c.createdAt):''),row('Người tạo',c.by),row('Toạ độ',c.gps?c.gps+(c.gpsSrc?' ('+c.gpsSrc+')':''):'Chưa có')),
   h('div',{class:'card',style:'margin-top:8px'},h('div',{class:'b'},'Doanh số (đơn chưa bị từ chối)'),rv.map((x,i)=>h('div',{class:'row sp',style:'padding:3px 0'},h('span',{class:'sm mute'},i?('Tháng '+x[0].slice(5)+'/'+x[0].slice(0,4)):('Tháng này (MTD) '+x[0].slice(5)+'/'+x[0].slice(0,4))),h('span',{class:'sm b'},money(x[1])))),
    vs.length?h('div',{class:'sm mute',style:'margin-top:6px'},`Ghé gần nhất: ${fmtDT(vs[0].checkInAt)} · tổng ${vs.length} lượt`):h('div',{class:'sm mute',style:'margin-top:6px'},'Chưa có lượt ghé nào.')),
-  h('div',{class:'row',style:'margin-top:10px;flex-wrap:wrap;gap:8px'},aBtn(pinUrl(c),'Xem pin','s'),aBtn(dirUrl(c),'Chỉ đường','s'),c.isNew&&c.state==='new'&&h('button',{class:'p',onclick:()=>{m.close();newCustModal(()=>{},c)}},'Sửa thông tin')),
+  custOrdersCard(c),
+  h('div',{class:'row',style:'margin-top:10px;flex-wrap:wrap;gap:8px'},!isAdmin()&&h('button',{class:'p',onclick:()=>{m.close();S.cust=c.id;S.tab='new';draw();window.scrollTo(0,0)}},'Tạo đơn'),aBtn(pinUrl(c),'Xem pin','s'),aBtn(dirUrl(c),'Chỉ đường','s'),c.isNew&&c.state==='new'&&h('button',{class:'p',onclick:()=>{m.close();newCustModal(()=>{},c)}},'Sửa thông tin')),
   c.isNew&&c.state!=='new'&&h('div',{class:'sm mute',style:'margin-top:8px'},'Khách này đã được đưa vào Sheet danh mục. Hãy sửa trong Sheet rồi bấm "Cập nhật vào app".')));
  return m}
+function vCustTab(){const adm=isAdmin(),f=S.ct||(S.ct={q:'',flt:'all',sort:'mtd',rep:'all'}),st=custStats();
+ let all=Object.values(C).filter(c=>adm||c.rep===S.rep.id);
+ if(adm&&f.rep!=='all')all=all.filter(c=>c.rep===f.rep);
+ const act=all.filter(c=>c.status!=='Inactive'),buy=act.filter(c=>(st[c.id]||{}).mtd>0),sumM=all.reduce((a,c)=>a+((st[c.id]||{}).mtd||0),0);
+ let ls=all.slice();const k=norm(f.q);
+ if(k)ls=ls.filter(c=>c.key.includes(k)||norm(c.id).includes(k));
+ if(f.flt==='buy')ls=ls.filter(c=>(st[c.id]||{}).mtd>0);
+ if(f.flt==='nobuy')ls=ls.filter(c=>!((st[c.id]||{}).mtd>0)&&c.status!=='Inactive');
+ if(f.flt==='new')ls=ls.filter(c=>c.isNew);
+ const by={mtd:(a,b)=>((st[b.id]||{}).mtd||0)-((st[a.id]||{}).mtd||0)||a.name.localeCompare(b.name,'vi'),name:(a,b)=>a.name.localeCompare(b.name,'vi'),last:(a,b)=>((st[b.id]||{}).last||'').localeCompare((st[a.id]||{}).last||'')||a.name.localeCompare(b.name,'vi')};
+ ls.sort(by[f.sort]||by.mtd);const total=ls.length;ls=ls.slice(0,60);
+ const F=[['all','Tất cả'],['buy','Có đơn tháng này'],['nobuy','Chưa mua tháng này'],['new','Khách mới']],SO=[['mtd','Doanh thu'],['last','Mua gần nhất'],['name','Tên A-Z']];
+ const pill=(x,cur,set)=>h('button',{class:cur===x[0]?'on':'',onclick:()=>{set(x[0]);draw()}},x[1]);
+ return h('div',null,
+  h('div',{class:'card'},h('div',{class:'row sp'},h('div',null,h('div',{class:'sm mute'},'Doanh thu tháng này'),h('div',{class:'b',style:'font-size:20px'},money(sumM))),h('div',{style:'text-align:right'},h('div',{class:'sm mute'},'Khách có đơn'),h('div',{class:'b',style:'font-size:20px'},buy.length+'/'+act.length)))),
+  h('div',{class:'row',style:'gap:8px;flex-wrap:wrap;margin-top:8px'},h('button',{class:'p',onclick:()=>newCustModal(()=>{})},'+ Thêm khách hàng'),adm&&h('select',{onchange:e=>{f.rep=e.target.value;draw()},style:'max-width:180px'},h('option',{value:'all',selected:f.rep==='all'},'Tất cả sales'),Object.values(R).map(r=>h('option',{value:r.id,selected:f.rep===r.id},r.name)))),
+  h('input',{type:'search',placeholder:'Tìm theo tên, địa chỉ, mã khách, SĐT…',value:f.q,style:'margin-top:8px',oninput:e=>{f.q=e.target.value;const pos=e.target.selectionStart;draw();const i=document.querySelector('main input[type=search]');if(i){i.focus();try{i.setSelectionRange(pos,pos)}catch(_){}}}}),
+  h('div',{class:'seg',style:'margin-top:8px'},F.map(x=>pill(x,f.flt,v=>f.flt=v))),
+  h('div',{class:'seg'},h('span',{class:'sm mute',style:'align-self:center'},'Xếp theo:'),SO.map(x=>pill(x,f.sort,v=>f.sort=v))),
+  h('div',{class:'sm mute',style:'margin:2px 0 6px'},`${total} khách${total>60?' (hiện 60 đầu, gõ thêm để lọc)':''}`),
+  !ls.length&&h('div',{class:'card mute'},'Không có khách nào khớp.'),
+  ls.map(c=>{const s=st[c.id]||{};return h('div',{class:'card',style:'cursor:pointer;margin-bottom:6px',role:'button',tabindex:'0',onclick:()=>custDetail(c)},
+   h('div',{class:'row sp'},h('div',{class:'b'},c.name),h('div',{class:'b',style:s.mtd?'':'opacity:.45'},s.mtd?money(s.mtd):'Chưa mua')),
+   h('div',{class:'sm mute'},[c.addr,c.ward,c.dist].filter(Boolean).join(', ')),
+   h('div',{class:'sm'},h('span',{class:'chip acc'},c.outlet||'—'),c.isNew&&h('span',{class:'chip warn',style:'margin-left:4px'},'Mới'),c.status==='Inactive'&&h('span',{class:'chip bad',style:'margin-left:4px'},'Inactive'),' ',adm?((R[c.rep]||{}).name||c.rep)+' · ':'',s.last?'Mua gần nhất '+fmtD(s.last):'Chưa có đơn'))}))}
 function vCusts(){const f=S.cf||(S.cf={q:'',only:'all'});
  const k=norm(f.q);let ls=Object.values(C);if(f.only==='new')ls=ls.filter(c=>c.isNew);if(k)ls=ls.filter(c=>c.key.includes(k)||norm(c.id).includes(k));
  const total=ls.length,ym=ymNow();ls=ls.sort((a,b)=>(a.isNew===b.isNew?0:a.isNew?-1:1)||a.name.localeCompare(b.name,'vi')).slice(0,40);
@@ -651,9 +686,9 @@ function rerender(){if(S.rep&&S.tab==='new')return;if(!S.rep&&(S.gate==='registe
 function draw(){const y=window.scrollY;root.replaceChildren(S.rep?shell():gate());window.scrollTo(0,y)}
 function shell(){
  const adm=isAdmin();const pend=S.orders.filter(o=>o.status==='Pending').length;
- const tabs=adm?[['dash','Tổng quan'],['appr','Duyệt đơn',pend],['orders','Đơn hàng'],['visits','Viếng thăm'],['manage','Quản lý',S.requests.filter(r=>!S.staff.some(x=>x.uid===r.uid)).length]]:[['home','Hôm nay'],['route','Tuyến'],['new','Tạo đơn'],['orders','Đơn của tôi']];
+ const tabs=adm?[['dash','Tổng quan'],['appr','Duyệt đơn',pend],['orders','Đơn hàng'],['cust','Khách'],['visits','Viếng thăm'],['manage','Quản lý',S.requests.filter(r=>!S.staff.some(x=>x.uid===r.uid)).length]]:[['home','Hôm nay'],['route','Tuyến'],['new','Tạo đơn'],['cust','Khách'],['orders','Đơn của tôi']];
  if(!tabs.some(t=>t[0]===S.tab))S.tab=tabs[0][0];
- const view={home:vHome,route:vRoute,new:vNew,orders:vOrders,dash:vDash,appr:vAppr,visits:vVisits,manage:vManage}[S.tab]();
+ const view={cust:vCustTab,home:vHome,route:vRoute,new:vNew,orders:vOrders,dash:vDash,appr:vAppr,visits:vVisits,manage:vManage}[S.tab]();
  return h('div',null,
   h('header',{class:'top'},h('div',{class:'t brand'},logoEl(30),h('div',{class:'grow'},bName(),h('small',null,`${S.rep.name} · ${S.rep.role} · ${fmtD(TODAY)}`))),h('button',{class:'s',onclick:themeModal,'aria-label':'Giao diện và thương hiệu',title:'Giao diện'},'⚙')),
   h('main',null,adm&&pend>0&&S.tab!=='appr'&&h('div',{class:'info',role:'button',tabindex:'0',style:'cursor:pointer;margin-bottom:10px',onclick:()=>{S.tab='appr';draw();window.scrollTo(0,0)}},`Có ${pend} đơn chờ duyệt – bấm để xem`),S.dbErr&&h('div',{class:'note'},'Chưa kết nối được database nên chưa lưu/đọc được đơn và lượt ghé.'),S.slow&&h('div',{class:'note'},'Chưa nhận được dữ liệu mới nhất, đang chờ kết nối…'),view),
