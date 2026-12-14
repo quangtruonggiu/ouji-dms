@@ -367,7 +367,6 @@ function newCustModal(cb,ex){
   const sel=(label,k,opts,blank)=>[h('label',null,label),h('select',{onchange:e=>{loc[k]=e.target.value;sync()}},blank!=null&&h('option',{value:''},blank),opts.map(o=>h('option',{value:o[0],selected:loc[k]===o[0]},o[1])))];
   const models=MODELS.includes(loc.outlet)||!loc.outlet?MODELS:[loc.outlet,...MODELS];
   return h('div',null,
-   h('div',{class:'info'},adm?'Admin có thể nhập đủ thông tin khách, ngày giờ tạo và lấy toạ độ từ địa chỉ.':'Nhập khách mới để ghé và lên đơn ngay. Giờ tạo do hệ thống ghi. Admin sẽ bổ sung thông tin và đưa khách vào danh mục chính.'),
    fld('Tên khách hàng *','name'),fld('Địa chỉ (số nhà, đường) *','addr'),
    h('label',null,'Phường (mới) *'),
    h('select',{onchange:e=>{loc.ward=e.target.value;loc.dist=WARD_DIST[loc.ward]||(orig&&orig.ward===loc.ward?orig.dist:'');sync()}},
@@ -376,7 +375,7 @@ function newCustModal(cb,ex){
     WARD_GROUPS.map(g=>h('optgroup',{label:g[0]},g[1].map(w=>h('option',{value:w,selected:loc.ward===w},w)))),
     h('option',{value:WARD_OTHER,selected:loc.ward===WARD_OTHER},WARD_OTHER+' (ghi rõ trong địa chỉ)')),
    fld('Số điện thoại *','phone',{type:'tel',mode:'tel',max:'15'}),
-   fld('Mã số thuế (không bắt buộc)','mst',{mode:'numeric',max:'14',ph:'10 hoặc 13 số'}),
+   fld('Mã số thuế','mst',{mode:'numeric',max:'14',ph:'10 hoặc 13 số'}),
    h('div',{id:'nc-tax',class:'sm',style:'color:var(--bad);'+(taxOk(loc.mst)?'display:none':'')},'Mã số thuế phải đủ 10 hoặc 13 số.'),
    sel('Mô hình kinh doanh *','outlet',models.map(x=>[x,x]),'Chọn mô hình…'),
    adm&&[sel('Sales phụ trách *','rep',reps.map(s=>[s.id,s.name])),
@@ -385,17 +384,17 @@ function newCustModal(cb,ex){
     sel('Trạng thái','status',[['Active','Active'],['Inactive','Inactive']]),
     fld('Ghi chú','note',{max:'200'}),
     h('label',null,'Ngày giờ tạo'),h('input',{type:'datetime-local',value:loc.at,onchange:e=>{loc.at=e.target.value}})],
-   h('label',null,'Vị trí shop (toạ độ)'),
-   h('div',{class:'row',style:'flex-wrap:wrap;gap:8px'},
+   adm&&h('label',null,'Vị trí shop (toạ độ)'),
+   adm&&h('div',{class:'row',style:'flex-wrap:wrap;gap:8px'},
     h('button',{class:'s',disabled:loc.locBusy,onclick:()=>{if(!navigator.geolocation){toast('Máy không hỗ trợ lấy vị trí.');return}loc.locBusy=true;m.refresh();
       navigator.geolocation.getCurrentPosition(p=>{loc.gps=p.coords.latitude.toFixed(6)+','+p.coords.longitude.toFixed(6);loc.gpsSrc='vị trí điện thoại';loc.locBusy=false;m.refresh()},()=>{loc.locBusy=false;toast('Không lấy được vị trí. Hãy chụp ảnh shop (có GPS) hoặc nhập tay.');m.refresh()},{enableHighAccuracy:true,timeout:15000,maximumAge:30000})}},loc.locBusy?'Đang lấy vị trí…':'Lấy vị trí hiện tại'),
     adm&&h('button',{class:'s',disabled:loc.geoBusy||loc.addr.trim().length<3,onclick:async()=>{loc.geoBusy=true;loc.geoNote='';m.refresh();
       try{const g=await geocode(loc.addr.trim(),loc.ward.trim(),loc.dist.trim());if(g){loc.gps=g.lat.toFixed(6)+','+g.lng.toFixed(6);loc.gpsSrc='từ địa chỉ: '+GEO_LV[g.level];loc.geoNote=g.label}else{loc.geoNote='Không tìm thấy địa chỉ này. Kiểm tra lại địa chỉ hoặc nhập toạ độ tay.'}}
       catch(e){loc.geoNote='Không gọi được dịch vụ tìm địa chỉ. Thử lại sau hoặc nhập toạ độ tay.'}loc.geoBusy=false;m.refresh()}},loc.geoBusy?'Đang tìm…':'Lấy GPS từ địa chỉ')),
-   h('div',{style:'margin-top:6px'},photoPicker(loc,{refresh:()=>{if(loc.exif&&loc.exif.lat!=null){loc.gps=loc.exif.lat.toFixed(6)+','+loc.exif.lng.toFixed(6);loc.gpsSrc='ảnh vừa chụp'}else if(loc.live){loc.gps=loc.live.lat.toFixed(6)+','+loc.live.lng.toFixed(6);loc.gpsSrc='GPS điện thoại'}else if(loc.photo){toast('Ảnh không có toạ độ. Bật vị trí cho Camera hoặc bấm "Lấy vị trí hiện tại".')}m.refresh()}},'Hoặc chụp ảnh shop (lấy toạ độ từ ảnh)')),
+   h('div',{style:'margin-top:6px'},photoPicker(loc,{refresh:()=>{if(loc.exif&&loc.exif.lat!=null){loc.gps=loc.exif.lat.toFixed(6)+','+loc.exif.lng.toFixed(6);loc.gpsSrc='ảnh vừa chụp'}else if(loc.live){loc.gps=loc.live.lat.toFixed(6)+','+loc.live.lng.toFixed(6);loc.gpsSrc='GPS điện thoại'}else if(loc.photo){toast('Ảnh không có toạ độ. Bật vị trí cho Camera hoặc bấm "Lấy vị trí hiện tại".')}m.refresh()}},adm?'Hoặc chụp ảnh shop (lấy toạ độ từ ảnh)':'Chụp ảnh shop')),
    adm&&[h('label',null,'Nhập tay toạ độ (vĩ độ,kinh độ)'),h('input',{type:'text',inputmode:'decimal',placeholder:'10.851200,106.761100',value:loc.gps,oninput:e=>{loc.gps=e.target.value.trim();loc.gpsSrc='nhập tay'}})],
-   h('div',{class:'sm',style:'margin-top:6px'},loc.gps&&/^-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/.test(loc.gps)?[h('span',{class:'chip ok'},'Toạ độ: '+loc.gps+(loc.gpsSrc?' ('+loc.gpsSrc+')':'')),' ',aBtn('https://www.google.com/maps/search/?api=1&query='+loc.gps.replace(/\s+/g,''),'Xem trên bản đồ')]:h('span',{class:'mute'},loc.gps?'Toạ độ chưa đúng dạng 10.85,106.76':'Chưa có toạ độ. Vẫn lưu được, nhưng chưa kiểm tra được vị trí check-in.')),
-   loc.geoNote&&h('div',{class:'sm mute',style:'margin-top:4px'},loc.geoNote),
+   adm&&h('div',{class:'sm',style:'margin-top:6px'},loc.gps&&/^-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/.test(loc.gps)?[h('span',{class:'chip ok'},'Toạ độ: '+loc.gps+(loc.gpsSrc?' ('+loc.gpsSrc+')':'')),' ',aBtn('https://www.google.com/maps/search/?api=1&query='+loc.gps.replace(/\s+/g,''),'Xem trên bản đồ')]:h('span',{class:'mute'},loc.gps?'Toạ độ chưa đúng dạng 10.85,106.76':'Chưa có toạ độ. Vẫn lưu được, nhưng chưa kiểm tra được vị trí check-in.')),
+   adm&&loc.geoNote&&h('div',{class:'sm mute',style:'margin-top:4px'},loc.geoNote),
    h('div',{style:'margin-top:14px'},h('button',{class:'p',id:'nc-save',disabled:!valid()||loc.busy,onclick:async()=>{
      if(!S.db){toast('Cần kết nối database');return}
      const gpsClean=loc.gps.replace(/\s+/g,'');if(gpsClean&&!/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/.test(gpsClean)){toast('Toạ độ chưa đúng dạng 10.85,106.76');return}
