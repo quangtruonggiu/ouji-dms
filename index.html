@@ -930,9 +930,8 @@ function openVisit(c,date,stop){
   if(!v.checkOutAt)return h('div',null,info,h('div',{class:'card'},h('div',{class:'row sp'},h('span',{class:'chip info'},'Đã check-in '+fmtT(v.checkInAt)),v.chkIn?null:(v.distM!=null&&h('span',{class:'chip ok'},`Cách shop ${v.distM} m`))),v.chkIn&&h('div',{style:'margin-top:6px'},chkChips(v.chkIn))),
    h('button',{class:'p',style:'width:100%',onclick:()=>{m.close();S.cust=c.id;S.tab='new';S.visitId=vid;draw();window.scrollTo(0,0)}},'Tạo đơn cho khách này'),
    h('label',null,'Kết quả viếng thăm'),(()=>{const ord=S.orders.some(o=>o.custId===c.id&&o.repId===S.rep.id&&o.date===date&&o.status!=='Rejected');
-    if(ord){loc.result='Có đơn';return h('div',null,h('span',{class:'chip ok'},'Có đơn (đã lên đơn khi ghé shop)'))}
-    if(loc.result==='Có đơn')loc.result='Không đơn – còn hàng';
-    return h('select',{onchange:e=>loc.result=e.target.value},['Không đơn – còn hàng','Hẹn lại','Đóng cửa'].map(x=>h('option',{value:x,selected:x===loc.result},x)))})(),
+    if(ord&&!loc.resultTouched)loc.result='Có đơn';
+    return h('select',{onchange:e=>{loc.resultTouched=1;loc.result=e.target.value}},['Có đơn','Không đơn – còn hàng','Hẹn lại','Đóng cửa'].map(x=>h('option',{value:x,selected:x===loc.result},x)))})(),
    h('label',null,'Ghi chú'),h('textarea',{oninput:e=>loc.note=e.target.value,placeholder:'Tồn kho, phản hồi của shop…'},loc.note),
    photoPicker(loc,m,'Ảnh check-out (bắt buộc, chụp mặt tiền shop)'),
    h('div',{style:'margin-top:12px'},h('button',{class:'p',disabled:!loc.photo||loc.busy,onclick:async()=>{loc.busy=true;m.refresh();const now=new Date().toISOString(),chk=photoCheck(loc.exif,c.gps,Date.now(),loc.live),gps=chk.lat!=null?{lat:chk.lat,lng:chk.lng,src:chk.gpsSrc||'photo'}:null;let pid=null;
