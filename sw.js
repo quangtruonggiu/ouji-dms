@@ -1,5 +1,5 @@
 // Service worker: chỉ lưu giao diện (không lưu dữ liệu). Dữ liệu luôn lấy từ máy chủ.
-const V = 'ouji-dms-v20';
+const V = 'ouji-dms-v21';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
