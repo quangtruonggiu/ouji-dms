@@ -793,7 +793,7 @@ function shell(){
   h('nav',{class:'bar'},h('div',{class:'in'},tabs.map(t=>h('button',{class:S.tab===t[0]?'on':'',onclick:()=>{S.tab=t[0];draw();window.scrollTo(0,0)}},t[1],t[2]?h('span',{class:'n'},t[2]):null)))))}
 
 /* ---------- POSM: shop nào, sales nào, ngày deploy, loại gì, ảnh từng tháng ----------
-   1 POSM = 1 doc trong bảng posm; ảnh mỗi tháng nằm ở khoá m202612 {pid,at,by,cond,note,chk}. */
+   1 POSM = 1 doc trong bảng posm; ảnh mỗi tháng nằm ở khoá m202612 {pid,at,by,cond,note,chk}. Admin thêm/sửa/gỡ; sales cập nhật ảnh + tình trạng tháng hiện tại trong trang khách. */
 const POSM_DEF=['Kệ trưng bày','Standee','Poster','Wobbler','Dây treo','Bảng hiệu'];
 const POSM_COND=['Tốt','Hư hỏng','Không còn'];
 const posmTypes=()=>{const c=(S.cfg||[]).find(x=>x.id==='posm');return c&&Array.isArray(c.types)&&c.types.length?c.types:POSM_DEF};
@@ -807,32 +807,35 @@ const posmShots=p=>Object.keys(p).filter(k=>/^m\d{6}$/.test(k)&&p[k]).sort().rev
 const posmStart=p=>{const a=(p.date||'').slice(0,7),b=ymOf(p.createdAt);return a>b?a:b||a};
 function posmEnd(p){if(p.status==='removed')return ymOf(p.endAt)||ymNow();const l=posmShots(p)[0];return l&&l.cond==='Không còn'?l.ym:''}
 function posmState(p,ym){const s=p[mKey(ym)];if(s)return s.cond==='Tốt'?'ok':s.cond==='Hư hỏng'?'warn':'bad';const e=posmEnd(p);return ym<posmStart(p)||ym>ymNow()||(e&&ym>=e)?'na':'miss'}
-const posmMine=()=>S.posm.filter(p=>p.repId===S.rep.id||(C[p.custId]||{}).rep===S.rep.id);
+const posmFirst=p=>{const l=posmShots(p),a=l.length?l[l.length-1].ym:'',b=posmStart(p);return a&&a<b?a:b};
 const posmErr=e=>toast(e&&e.code==='bad'?'Máy chủ chưa hỗ trợ POSM, hãy báo admin.':errMsg(e));
 const posmTouch=()=>{openM.forEach(m=>m.refresh());rerender()};
 const newPid=()=>'p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-const posmGps=(loc,c)=>photoCheck(loc.exif,c&&c.gps,Date.now(),loc.live);
-async function posmPhoto(loc,p){const pid=newPid(),now=new Date().toISOString();
- await S.db.doc('photos/'+pid).set({data:loc.photo,by:S.rep.id,at:now,name:fname(todayISO(),p.repId,p.custId,p.custName,'posm-'+slug(p.type))});
- S.phc[pid]=loc.photo;return{pid,at:now,by:S.rep.name,cond:loc.cond,note:loc.note.trim(),chk:posmGps(loc,C[p.custId])}}
+/* admin chọn ảnh từ thư viện hoặc chụp; chỉ tin giờ và vị trí ghi sẵn trong ảnh, không lấy GPS máy admin */
+function posmPick(loc,api,label){return h('div',null,h('label',null,label),h('input',{type:'file',accept:'image/*',onchange:async ev=>{const f=ev.target.files&&ev.target.files[0];if(!f)return;loc.reading=true;api.refresh();
+ try{loc.exif=await readExif(f);const t=exifDate((loc.exif||{}).time);loc.photo=await readPhoto(f,[t?'Chụp '+stampTime(t):'',loc.shop].filter(Boolean))}catch(e){toast('Không đọc được ảnh, thử ảnh khác.')}loc.reading=false;api.refresh()}}),loc.reading&&h('div',{class:'sm mute',style:'margin-top:6px'},'Đang xử lý ảnh…'),loc.photo&&h('img',{class:'ph',src:loc.photo,alt:'Ảnh đã chọn'}))}
+function ymSelect(loc,from){const o=[];for(let y=ymNow();y>=from&&o.length<24;y=ymAdd(y,-1))o.push(y);if(!o.includes(loc.ym))loc.ym=o[0]||ymNow();return[h('label',null,'Ảnh của tháng'),h('select',{onchange:e=>loc.ym=e.target.value},o.map(y=>h('option',{value:y,selected:y===loc.ym},'Tháng '+ymLab(y))))]}
+async function posmPhoto(loc,p){const pid=newPid(),t=exifDate((loc.exif||{}).time),g=loc.exif&&loc.exif.lat!=null?{lat:loc.exif.lat,lng:loc.exif.lng}:null,c=C[p.custId],chk=isAdmin()?null:photoCheck(loc.exif,c&&c.gps,Date.now(),loc.live);
+ await S.db.doc('photos/'+pid).set({data:loc.photo,by:S.rep.id,at:new Date().toISOString(),name:fname(loc.ym+'-01',p.repId,p.custId,p.custName,'posm-'+slug(p.type)).replace('-01_','_')});
+ S.phc[pid]=loc.photo;return{pid,at:new Date().toISOString(),by:S.rep.name,cond:loc.cond,note:loc.note.trim(),taken:t?t.toISOString():null,distM:g&&c&&c.gps?distM(g,c.gps):null,...(chk?{chk}:{})}}
 function posmImg(pid){const box=h('div',{class:'pm-img'});
  const show=()=>box.replaceChildren(h('img',{class:'ph',src:S.phc[pid],alt:'Ảnh POSM'}));
  const fail=()=>box.replaceChildren(h('button',{class:'s',onclick:load},'Tải lại ảnh'));
  async function load(){box.replaceChildren(h('div',{class:'sm mute'},'Đang tải ảnh…'));try{if(!S.phq[pid])S.phq[pid]=S.db.doc('photos/'+pid).get();const s=await S.phq[pid],d=s.exists&&s.data();if(!d||!d.data)throw 0;S.phc[pid]=d.data;show()}catch(e){delete S.phq[pid];fail()}}
  if(S.phc[pid])show();else load();return box}
 /* thêm POSM mới (p rỗng) hoặc admin sửa thông tin */
-function posmForm(c,p){const adm=isAdmin(),ts=posmTypes(),known=!p||ts.includes(p.type);
+function posmForm(c,p){const ts=posmTypes(),known=!p||ts.includes(p.type);
  const loc=p?{type:known?p.type:'*',other:known?'':p.type,qty:p.qty,date:p.date,rep:p.repId,note:p.note||'',busy:false,del:false}
-  :{type:ts[0],other:'',qty:1,date:todayISO(),rep:adm?(R[c.rep]?c.rep:''):S.rep.id,note:'',busy:false,photo:null,cond:'Tốt',shop:c.name};
+  :{type:ts[0],other:'',qty:1,date:todayISO(),rep:R[c.rep]?c.rep:'',note:'',busy:false,photo:null,cond:'Tốt',ym:ymNow(),shop:c.name};
  const name=p?p.custName:c.name;
  const m=modal((p?'Sửa POSM · ':'Thêm POSM · ')+name,m=>{
   const val=()=>{const type=(loc.type==='*'?loc.other:loc.type).trim(),qty=Math.floor(+loc.qty);
-   return !type?'Nhập loại POSM':!(qty>=1)?'Số lượng phải từ 1':!loc.date||loc.date>todayISO()?'Ngày deploy không hợp lệ':!R[loc.rep]?'Chọn sales':!p&&!loc.photo?'Chụp ảnh POSM tại shop':{type,qty}};
+   return !type?'Nhập loại POSM':!(qty>=1)?'Số lượng phải từ 1':!loc.date||loc.date>todayISO()?'Ngày deploy không hợp lệ':!R[loc.rep]?'Chọn sales':{type,qty}};
   const save=async()=>{const v=val();if(typeof v==='string'){toast(v);return}loc.busy=true;m.refresh();
    const f={type:v.type,qty:v.qty,date:loc.date,repId:loc.rep,repName:(R[loc.rep]||{}).name||'',note:loc.note.trim()};
    try{if(p){await S.db.doc('posm/'+p.id).update(f);putLocal(S.posm,{id:p.id,...f})}
     else{const id='PM'+Date.now().toString(36).toUpperCase()+Math.random().toString(36).slice(2,5).toUpperCase(),now=new Date().toISOString(),doc={id,custId:c.id,custName:c.name,...f,status:'active',createdAt:now,by:S.rep.name};
-     const sh=await posmPhoto({...loc,note:''},doc);doc[mKey(ymNow())]=sh;await S.db.doc('posm/'+id).set(doc);putLocal(S.posm,doc)}
+     if(loc.photo)doc[mKey(loc.ym)]=await posmPhoto({...loc,note:''},doc);await S.db.doc('posm/'+id).set(doc);putLocal(S.posm,doc)}
     m.close();toast(p?'Đã lưu':'Đã thêm POSM');posmTouch()}catch(e){loc.busy=false;m.refresh();posmErr(e)}};
   const del=async()=>{if(!loc.del){loc.del=true;m.refresh();return}loc.busy=true;m.refresh();
    try{await S.db.doc('posm/'+p.id).delete();S.posm=S.posm.filter(x=>x.id!==p.id);openM.slice().forEach(x=>x.posm===p.id&&x.close());m.close();toast('Đã xoá POSM');posmTouch()}catch(e){loc.busy=false;m.refresh();posmErr(e)}};
@@ -840,37 +843,40 @@ function posmForm(c,p){const adm=isAdmin(),ts=posmTypes(),known=!p||ts.includes(
    h('label',null,'Loại POSM'),h('select',{onchange:e=>{loc.type=e.target.value;m.refresh()}},ts.map(t=>h('option',{value:t,selected:t===loc.type},t)),h('option',{value:'*',selected:loc.type==='*'},'Loại khác…')),
    loc.type==='*'&&h('input',{style:'margin-top:8px',placeholder:'Tên loại POSM',maxlength:'60',value:loc.other,oninput:e=>loc.other=e.target.value}),
    h('div',{class:'row',style:'align-items:flex-start'},h('div',{class:'grow'},h('label',null,'Số lượng'),h('input',{type:'number',min:'1',inputmode:'numeric',value:String(loc.qty),oninput:e=>loc.qty=e.target.value})),
-    h('div',{class:'grow'},h('label',null,'Ngày deploy'),h('input',{type:'date',max:todayISO(),value:loc.date,onchange:e=>loc.date=e.target.value}))),
-   adm&&[h('label',null,'Sales'),h('select',{onchange:e=>loc.rep=e.target.value},!R[loc.rep]&&h('option',{value:'',selected:true},'Chọn sales'),Object.values(R).filter(r=>r.role==='Sales').map(r=>h('option',{value:r.id,selected:r.id===loc.rep},r.name)))],
+    h('div',{class:'grow'},h('label',null,'Ngày deploy'),h('input',{type:'date',max:todayISO(),value:loc.date,onchange:e=>{loc.date=e.target.value;m.refresh()}}))),
+   [h('label',null,'Sales'),h('select',{onchange:e=>loc.rep=e.target.value},!R[loc.rep]&&h('option',{value:'',selected:true},'Chọn sales'),Object.values(R).filter(r=>r.role==='Sales').map(r=>h('option',{value:r.id,selected:r.id===loc.rep},r.name)))],
    h('label',null,'Ghi chú'),h('input',{placeholder:'VD: đặt cạnh quầy thu ngân',maxlength:'200',value:loc.note,oninput:e=>loc.note=e.target.value}),
-   !p&&photoPicker(loc,m,'Ảnh POSM tại shop (tính là ảnh tháng '+ymLab(ymNow())+')'),
+   !p&&[posmPick(loc,m,'Ảnh POSM (có thể thêm sau)'),loc.photo&&ymSelect(loc,(loc.date||todayISO()).slice(0,7))],
    h('div',{class:'row',style:'margin-top:12px;flex-wrap:wrap'},h('button',{class:'p',disabled:loc.busy||loc.reading,onclick:save},loc.busy?'Đang lưu…':'Lưu'),
     p&&h('button',{class:'d',disabled:loc.busy,onclick:del},loc.del?'Bấm lần nữa để xoá hẳn':'Xoá (nhập nhầm)')))});return m}
-/* chụp ảnh của tháng này */
-function posmShoot(p){const loc={photo:null,cond:'Tốt',note:'',busy:false,shop:p.custName},ym=ymNow();
- const m=modal('Ảnh POSM tháng '+ymLab(ym),m=>h('div',null,h('div',{class:'card'},h('div',{class:'b'},p.custName),h('div',{class:'sm mute'},`${p.type} × ${p.qty} · deploy ${fmtD(p.date)}`)),
+/* admin: thêm hoặc thay ảnh của một tháng. sales: chụp tại shop cho tháng hiện tại */
+const posmCanUpd=p=>p.status!=='removed'&&(!posmEnd(p)||!!p[mKey(ymNow())]);
+function posmShoot(p,ym0){const loc={photo:null,cond:'Tốt',note:'',busy:false,shop:p.custName,ym:ym0||ymNow()};
+ const adm=isAdmin(),m=modal(adm?'Thêm ảnh POSM':'Cập nhật POSM tháng '+ymLab(ymNow()),m=>h('div',null,h('div',{class:'card'},h('div',{class:'b'},p.custName),h('div',{class:'sm mute'},`${p.type} × ${p.qty} · deploy ${fmtD(p.date)}`)),
+  adm&&ymSelect(loc,(p.date||'')<posmFirst(p)?(p.date||'').slice(0,7):posmFirst(p)),
   h('label',null,'Tình trạng'),h('select',{onchange:e=>loc.cond=e.target.value},POSM_COND.map(x=>h('option',{value:x,selected:x===loc.cond},x))),
   h('label',null,'Ghi chú'),h('input',{maxlength:'200',value:loc.note,oninput:e=>loc.note=e.target.value}),
-  photoPicker(loc,m,'Ảnh POSM (nếu không còn, chụp vị trí cũ)'),
-  h('div',{style:'margin-top:12px'},h('button',{class:'p',disabled:!loc.photo||loc.busy||loc.reading,onclick:async()=>{loc.busy=true;m.refresh();
-   try{const k=mKey(ymNow()),patch={[k]:await posmPhoto(loc,p)};await S.db.doc('posm/'+p.id).update(patch);putLocal(S.posm,{id:p.id,...patch});m.close();toast('Đã lưu ảnh tháng '+ymLab(ymNow()));posmTouch()}catch(e){loc.busy=false;m.refresh();posmErr(e)}}},loc.busy?'Đang lưu…':'Lưu ảnh'))));return m}
+  adm?posmPick(loc,m,'Ảnh POSM'):photoPicker(loc,m,'Ảnh POSM (nếu không còn, chụp vị trí cũ)'),
+  h('div',{style:'margin-top:12px'},h('button',{class:'p',disabled:!loc.photo||loc.busy||loc.reading,onclick:async()=>{loc.busy=true;m.refresh();if(!adm)loc.ym=ymNow();
+   try{const patch={[mKey(loc.ym)]:await posmPhoto(loc,p)};await S.db.doc('posm/'+p.id).update(patch);putLocal(S.posm,{id:p.id,...patch});m.close();toast('Đã lưu ảnh tháng '+ymLab(loc.ym));posmTouch()}catch(e){loc.busy=false;m.refresh();posmErr(e)}}},loc.busy?'Đang lưu…':adm?'Lưu ảnh':'Lưu cập nhật'))));return m}
 const posmCondChip=s=>h('span',{class:'chip '+(s.cond==='Tốt'?'ok':s.cond==='Hư hỏng'?'warn':'bad')},s.cond);
 const posmStChip=(p,ym)=>{const s=posmState(p,ym);return p.status==='removed'?h('span',{class:'chip'},'Đã gỡ'):s==='miss'?h('span',{class:'chip bad'},(ym===ymNow()?'Chưa':'Không')+' có ảnh T'+(+ym.slice(5))):s==='na'?h('span',{class:'chip'},posmEnd(p)&&ym>=posmEnd(p)?'Không còn':'Chưa theo dõi'):posmCondChip(p[mKey(ym)])};
-function posmStrip(p){const now=ymNow();let a=posmStart(p);if(a<ymAdd(now,-5))a=ymAdd(now,-5);const ms=[];for(let y=a;y<=now;y=ymAdd(y,1))ms.push(y);
+function posmStrip(p){const now=ymNow();let a=posmFirst(p);if(a<ymAdd(now,-5))a=ymAdd(now,-5);const ms=[];for(let y=a;y<=now;y=ymAdd(y,1))ms.push(y);
  return h('div',{class:'pm-st'},ms.map(y=>{const s=posmState(p,y);return h('span',{class:'pm-m '+s},'T'+(+y.slice(5))+' '+({ok:'✓',warn:'!',bad:'✕',miss:'–',na:'·'}[s]))}))}
 function posmDetail(id){const m=modal('Chi tiết POSM',m=>{const p=S.posm.find(x=>x.id===id);if(!p)return h('div',{class:'mute'},'POSM này không còn trong danh sách.');
-  const adm=isAdmin(),c=C[p.custId],now=ymNow(),ended=!!posmEnd(p),shots=posmShots(p),has=!!p[mKey(now)];
+  const c=C[p.custId],now=ymNow(),shots=posmShots(p);
   const row=(k,v)=>v?h('div',{class:'row sp',style:'padding:3px 0'},h('span',{class:'mute sm'},k),h('span',{class:'sm',style:'text-align:right'},v)):null;
   const setSt=async st=>{const patch=st==='removed'?{status:st,endAt:new Date().toISOString()}:{status:st,endAt:null};try{await S.db.doc('posm/'+p.id).update(patch);putLocal(S.posm,{id:p.id,...patch});toast('Đã lưu');posmTouch()}catch(e){posmErr(e)}};
-  const months=[];for(let y=now;y>=posmStart(p)&&months.length<12;y=ymAdd(y,-1))if(posmState(p,y)!=='na')months.push(y);
+  const months=[];for(let y=now;y>=posmFirst(p)&&months.length<12;y=ymAdd(y,-1))if(posmState(p,y)!=='na')months.push(y);
   return h('div',null,h('div',{class:'card'},h('div',{class:'row sp'},h('div',{class:'b'},p.custName),posmStChip(p,now)),
     c&&h('div',{class:'sm mute',style:'margin-bottom:4px'},[c.addr,c.ward,c.dist].filter(Boolean).join(', ')),
     row('Loại POSM',p.type+' × '+p.qty),row('Ngày deploy',fmtD(p.date)),row('Sales',p.repName||p.repId),row('Ghi chú',p.note),row('Ghi vào app',fmtDT(p.createdAt)+(p.by?' · '+p.by:'')),p.endAt&&row('Ngày gỡ',fmtDT(p.endAt))),
-   h('div',{class:'row',style:'flex-wrap:wrap;margin-bottom:10px'},p.status!=='removed'&&(!ended||has)&&h('button',{class:has?'':'p',onclick:()=>posmShoot(p)},(has?'Chụp lại':'Chụp ảnh')+' tháng '+ymLab(now)),
-    adm&&h('button',{onclick:()=>posmForm(c,p)},'Sửa'),adm&&(p.status==='removed'?h('button',{onclick:()=>setSt('active')},'Dùng lại'):h('button',{onclick:()=>setSt('removed')},'Đánh dấu đã gỡ'))),
+   !isAdmin()&&posmCanUpd(p)&&h('button',{class:p[mKey(now)]?'':'p',style:'margin-bottom:10px',onclick:()=>posmShoot(p)},(p[mKey(now)]?'Chụp lại':'Cập nhật')+' tháng '+ymLab(now)),
+   isAdmin()&&h('div',{class:'row',style:'flex-wrap:wrap;margin-bottom:10px'},h('button',{class:'p',onclick:()=>posmShoot(p)},'+ Thêm ảnh'),
+    h('button',{onclick:()=>posmForm(c,p)},'Sửa'),(p.status==='removed'?h('button',{onclick:()=>setSt('active')},'Dùng lại'):h('button',{onclick:()=>setSt('removed')},'Đánh dấu đã gỡ'))),
    h('h2',null,'Ảnh từng tháng'),
-   months.map(y=>{const s=shots.find(x=>x.ym===y);return h('div',{class:'card'},h('div',{class:'row sp'},h('div',{class:'b'},'Tháng '+ymLab(y)),s?posmCondChip(s):h('span',{class:'chip bad'},y===now?'Chưa chụp':'Thiếu ảnh')),
-    s&&[h('div',{class:'sm mute'},fmtDT(s.at)+(s.by?' · '+s.by:'')),s.note&&h('div',{class:'sm'},s.note),h('div',{style:'margin-top:4px'},chkChips(s.chk)),posmImg(s.pid)])}))});m.live=true;m.posm=id;return m}
+   months.map(y=>{const s=shots.find(x=>x.ym===y);return h('div',{class:'card'},h('div',{class:'row sp'},h('div',{class:'b'},'Tháng '+ymLab(y)),s?posmCondChip(s):h('span',{class:'chip bad'},y===now?'Chưa có ảnh':'Thiếu ảnh')),
+    s&&[h('div',{class:'sm mute'},(s.taken?'Chụp '+fmtDT(s.taken):'Thêm '+fmtDT(s.at))+(s.distM!=null?` · cách shop ${s.distM} m`:'')),s.note&&h('div',{class:'sm'},s.note),s.chk&&h('div',{style:'margin-top:4px'},chkChips(s.chk)),posmImg(s.pid)])}))});m.live=true;m.posm=id;return m}
 function posmCard(p,ym){return h('div',{class:'card',style:'cursor:pointer;margin-bottom:6px',role:'button',tabindex:'0',onclick:()=>posmDetail(p.id)},
   h('div',{class:'row sp'},h('div',{class:'b'},p.custName),posmStChip(p,ym)),h('div',{class:'sm'},h('span',{class:'chip acc'},p.type+' × '+p.qty)),
   h('div',{class:'sm mute',style:'margin-top:4px'},`${p.repName||p.repId} · deploy ${fmtD(p.date)}`),posmStrip(p))}
@@ -879,9 +885,9 @@ function posmTypesModal(){const loc={t:posmTypes().join('\n'),busy:false};return
   h('div',{style:'margin-top:12px'},h('button',{class:'p',disabled:loc.busy,onclick:async()=>{const types=[...new Set(loc.t.split('\n').map(x=>x.trim().slice(0,60)).filter(Boolean))];if(!types.length){toast('Nhập ít nhất 1 loại');return}loc.busy=true;m.refresh();
    try{const doc={id:'posm',types};await S.db.doc('config/posm').set(doc);S.cfg=S.cfg||[];putLocal(S.cfg,doc);m.close();toast('Đã lưu loại POSM');rerender()}catch(e){loc.busy=false;m.refresh();posmErr(e)}}},'Lưu'))))}
 /* admin: Quản lý > POSM */
-function vPosm(){if(!posmReady())return h('div',{class:'card mute'},S.loaded.o?'Máy chủ chưa có bảng POSM. Cần cập nhật Apps Script.':'Đang tải…');
+function vPosm(){if(!isAdmin())return null;if(!posmReady())return h('div',{class:'card mute'},S.loaded.o?'Máy chủ chưa có bảng POSM. Cần cập nhật Apps Script.':'Đang tải…');
  const f=S.pf||(S.pf={ym:ymNow(),rep:'all',type:'all',st:'all',q:'',lim:40}),now=ymNow();
- const first=S.posm.reduce((a,p)=>posmStart(p)<a?posmStart(p):a,now),yms=[];for(let y=now;y>=first;y=ymAdd(y,-1))yms.push(y);if(!yms.includes(f.ym))f.ym=now;
+ const first=S.posm.reduce((a,p)=>posmFirst(p)<a?posmFirst(p):a,now),yms=[];for(let y=now;y>=first;y=ymAdd(y,-1))yms.push(y);if(!yms.includes(f.ym))f.ym=now;
  const k=norm(f.q),base=S.posm.filter(p=>(f.rep==='all'||p.repId===f.rep)&&(f.type==='all'||p.type===f.type)&&(!k||norm(p.custName+' '+p.custId+' '+((C[p.custId]||{}).addr||'')).includes(k)));
  const cnt={due:0,done:0,miss:0,prob:0};base.forEach(p=>{const s=posmState(p,f.ym);if(s==='na')return;cnt.due++;if(s==='miss')cnt.miss++;else{cnt.done++;if(s!=='ok')cnt.prob++}});
  const ls=posmSort(base.filter(p=>{const s=posmState(p,f.ym);return f.st==='all'||(f.st==='miss'?s==='miss':f.st==='prob'?s==='warn'||s==='bad':posmEnd(p))}),f.ym);
@@ -895,15 +901,10 @@ function vPosm(){if(!posmReady())return h('div',{class:'card mute'},S.loaded.o?'
   h('div',{class:'seg'},[['all','Tất cả'],['miss','Thiếu ảnh'],['prob','Có vấn đề'],['end','Đã gỡ / không còn']].map(x=>h('button',{class:f.st===x[0]?'on':'',onclick:()=>{f.st=x[0];draw()}},x[1]))),
   !ls.length&&h('div',{class:'card mute'},S.posm.length?'Không có POSM nào khớp bộ lọc.':'Chưa có POSM nào. Bấm "+ Thêm POSM" để ghi POSM đã deploy.'),
   ls.slice(0,f.lim).map(p=>posmCard(p,f.ym)),ls.length>f.lim&&h('button',{onclick:()=>{f.lim+=40;draw()}},`Xem thêm (${ls.length-f.lim})`))}
-/* sales: thẻ ở màn Hôm nay + trong chi tiết khách */
-function posmHome(){if(!posmReady())return null;const now=ymNow(),due=posmMine().filter(p=>posmState(p,now)!=='na'),miss=due.filter(p=>posmState(p,now)==='miss').length;
- return h('div',{class:'card'},h('div',{class:'row sp'},h('div',{class:'b'},'Ảnh POSM tháng '+(+now.slice(5))),h('div',{class:'b'},due.length?`${due.length-miss}/${due.length}`:'')),
-  h('div',{class:'sm mute'},!due.length?'Chưa ghi POSM nào.':miss?`Còn ${miss} POSM chưa chụp ảnh tháng này.`:'Đã chụp đủ tháng này.'),
-  h('div',{class:'row',style:'margin-top:8px;flex-wrap:wrap'},due.length>0&&h('button',{class:'s'+(miss?' p':''),onclick:()=>{const m=modal('POSM của tôi',()=>h('div',null,posmSort(posmMine(),ymNow()).map(p=>posmCard(p,ymNow()))));m.live=true}},'Xem POSM'),
-   h('button',{class:'s',onclick:()=>pickCust(c=>posmForm(c),'Chọn shop đặt POSM')},'+ Thêm POSM')))}
+/* POSM trong chi tiết khách: sales bấm vào để cập nhật tháng này, admin thêm được */
 function posmCust(c){if(!posmReady())return null;const ls=posmSort(S.posm.filter(p=>p.custId===c.id),ymNow());
- return h('div',{class:'card',style:'margin-top:8px'},h('div',{class:'row sp'},h('div',{class:'b'},'POSM tại shop'),h('button',{class:'s',onclick:()=>posmForm(c)},'+ Thêm POSM')),
-  !ls.length?h('div',{class:'sm mute'},'Chưa có POSM.'):ls.map(p=>h('div',{class:'row sp',style:'padding:7px 0;border-top:1px solid var(--line);margin-top:6px;cursor:pointer',role:'button',tabindex:'0',onclick:()=>posmDetail(p.id)},h('span',{class:'sm'},`${p.type} × ${p.qty} · ${fmtD(p.date)}`),posmStChip(p,ymNow()))))}
+ return h('div',{class:'card',style:'margin-top:8px'},h('div',{class:'row sp'},h('div',{class:'b'},'POSM tại shop'),isAdmin()&&h('button',{class:'s',onclick:()=>posmForm(c)},'+ Thêm POSM')),
+  !ls.length?h('div',{class:'sm mute'},'Chưa có POSM.'):ls.map(p=>h('div',{class:'row sp',style:'padding:7px 0;border-top:1px solid var(--line);margin-top:6px;cursor:pointer',role:'button',tabindex:'0',onclick:()=>posmDetail(p.id)},h('span',{class:'sm'},`${p.type} × ${p.qty} · ${fmtD(p.date)}`,h('br'),posmStChip(p,ymNow())),!isAdmin()&&posmState(p,ymNow())==='miss'&&h('button',{class:'s p',onclick:e=>{e.stopPropagation();posmShoot(p)}},'Cập nhật T'+(+ymNow().slice(5))))))}
 
 /* --- sales: màn đầu "Hôm nay" --- */
 const tgtCfg=()=>(S.cfg||[]).find(x=>x.id==='targets')||{};
@@ -958,7 +959,6 @@ function vHome(){
    h('div',{class:'sm mute'},planned.length?`Tuyến ${pDone}/${planned.length}`:'Hôm nay chưa có tuyến',goal>0&&(needNew>0||extra.length)?` · Điểm thêm/mới ${eDone}${needNew>0?'/'+needNew:''}`:'',inNow?` · đang ghé ${inNow}`:''),
    h('div',{class:'sm',style:'margin-top:4px'},!goal?'Hôm nay không tính chỉ tiêu điểm.':done>=goal?'Đủ chỉ tiêu điểm ngày.':!planned.length?`Chưa có tuyến hôm nay. Ghé điểm mới hoặc ngoài tuyến để đủ ${goal}.`:pDone>=planned.length?`Xong tuyến. Còn ${left} điểm mới để đủ ${goal}.`:needNew>0?`Sau khi xong tuyến, ghé thêm ${needNew} điểm mới để đủ ${goal}.`:`Còn ${left} điểm.`)),
   next&&C[next.cust]?h('div',{class:'card stop',onclick:()=>openVisit(C[next.cust],TODAY,next)},h('div',{class:'seq'},next.seq||'+'),h('div',{class:'grow'},h('div',{class:'sm mute'},isIn(next)?'Đang ghé':'Điểm tiếp theo'),h('div',{class:'b'},C[next.cust].name),h('div',{class:'sm mute'},[C[next.cust].addr,C[next.cust].ward,C[next.cust].dist].filter(Boolean).join(', ')),h('div',{class:'sm'},h('span',{class:'chip acc'},C[next.cust].outlet)))):null,
-  posmHome(),
   h('div',{class:'row',style:'margin-top:6px;flex-wrap:wrap'},h('button',{class:'p',onclick:()=>pickCust(c=>openVisit(c,TODAY,null),'Thêm điểm ghé')},'+ Thêm điểm ghé'),h('button',{onclick:()=>newCustModal(c=>openVisit(c,TODAY,null))},'+ Khách hàng mới')))}
 
 /* --- admin: lịch tuyến (dời tuyến, chỉnh điểm theo ngày) --- */
