@@ -95,6 +95,10 @@ html[data-theme=dark] .mapv .tiles{filter:invert(1) hue-rotate(180deg) brightnes
 .mapv .mapl{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .mapv .mpin{position:absolute;left:0;top:0;width:26px;height:26px;border-radius:50%;border:3px solid var(--acc);background:var(--card);color:var(--ink);font:700 11px/20px system-ui,sans-serif;text-align:center;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.45);will-change:transform}
 .mapv .mpin.ok{border-color:var(--ok);background:var(--ok-soft)}.mapv .mpin.info{border-color:var(--info);background:var(--info-soft)}
+.lt .mpin.info,.sheet .mpin.info{padding:0}.sheet .mapv{margin-top:10px}
+.mpin.bad{border-color:var(--bad)!important;background:var(--bad-soft)!important}
+.lt-s{display:flex;gap:10px;padding:8px;border-radius:10px;transition:background .3s}.lt-s.hit{background:var(--acc-soft)}.lt-s .mpin{flex:none;width:28px;height:28px;border-radius:50%;border:3px solid var(--ok);background:var(--ok-soft);font:700 12px/22px system-ui,sans-serif;text-align:center}.lt-s .mpin.info{border-color:var(--info);background:var(--info-soft)}.lt-s .grow{min-width:0}.lt-d{white-space:nowrap}
+.lt-m{margin-left:21px;border-left:2px dashed var(--line);padding:6px 0 6px 24px;color:var(--mute)}
 .mapv .mctl{position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:6px}.mapv .mctl button{width:36px;height:36px;min-height:36px;padding:0;font-size:18px;box-shadow:0 1px 4px rgba(0,0,0,.35)}
 .mapv .attr{position:absolute;right:4px;bottom:2px;font-size:10px;background:rgba(255,255,255,.75);color:#333;padding:0 4px;border-radius:4px;text-decoration:none}
 .pm-st{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}.pm-m{font-size:12px;font-weight:600;padding:2px 7px;border-radius:7px;background:var(--line);color:var(--mute)}.pm-m.ok{background:var(--ok-soft);color:var(--ok)}.pm-m.warn{background:var(--warn-soft);color:var(--warn)}.pm-m.bad,.pm-m.miss{background:var(--bad-soft);color:var(--bad)}.pm-img{margin-top:6px}
@@ -723,9 +727,12 @@ function photoBtn(label,pid,drive){if(!pid)return null;if(drive&&String(drive).s
 function schematic(items,vget,date){
  const pts=items.map(x=>{const ll=x.c.gps?x.c.gps.split(',').map(Number):null;return ll&&isFinite(ll[0])&&isFinite(ll[1])?{...x,ll}:null}).filter(Boolean);
  if(!pts.length)return null;
- const key=date+'|'+S.rep.id+'|'+pts.length,keep=S.mapv&&S.mapv.key===key?S.mapv:null;
- const box=h('div',{class:'mapv'}),tiles=h('div',{class:'tiles'}),pinsEl=h('div',null),svg=sv('svg',{class:'mapl'}),line=sv('polyline',{fill:'none',stroke:'#0b6e5f','stroke-width':3,'stroke-dasharray':'6 4','stroke-linejoin':'round',opacity:.85});
- svg.append(line);
+ return mapCore('mapv',date+'|'+S.rep.id+'|'+pts.length,pts.map(p=>{const vv=vget(p);return{ll:p.ll,cls:vv?(vv.checkOutAt?'ok':'info'):'acc',name:p.c.name,text:p.s.seq||'+',click:()=>openVisit(p.c,date,p.s)}}),[{ll:pts.map(p=>p.ll),dash:'6 4'}],'Vừa cả tuyến')}
+/* bản đồ OSM: pins [{ll,cls,name,text,click}], lines [{ll:[[lat,lng]…],dash}]; slot = chỗ nhớ vị trí/độ phóng trong S */
+function mapCore(slot,key,pins,lines,fitTxt){
+ const pts=[...pins,...lines.flatMap(l=>l.ll.map(ll=>({ll})))],keep=S[slot]&&S[slot].key===key?S[slot]:null;
+ const box=h('div',{class:'mapv'}),tiles=h('div',{class:'tiles'}),pinsEl=h('div',null),svg=sv('svg',{class:'mapl'});
+ const lineEls=lines.map(l=>{const e=sv('polyline',{fill:'none',stroke:l.color||'#0b6e5f','stroke-width':l.w||3,...(l.dash?{'stroke-dasharray':l.dash}:{}),'stroke-linejoin':'round',opacity:.85});svg.append(e);return e});
  let z=keep?keep.z:15,cx=keep?keep.cx:0,cy=keep?keep.cy:0,fitted=!!keep,moved=false,pend=false;
  const MX=256;
  const wx=(lng,zz)=>(lng+180)/360*MX*2**zz,wy=(lat,zz)=>{const r=lat*Math.PI/180;return(1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*MX*2**zz};
@@ -734,8 +741,8 @@ function schematic(items,vget,date){
   for(let zz=17;zz>=10;zz--){const xs=pts.map(p=>wx(p.ll[1],zz)),ys=pts.map(p=>wy(p.ll[0],zz));if(Math.max(...xs)-Math.min(...xs)<=W-70&&Math.max(...ys)-Math.min(...ys)<=H-70){best=zz;break}}
   z=best;const xs=pts.map(p=>wx(p.ll[1],z)),ys=pts.map(p=>wy(p.ll[0],z));cx=(Math.max(...xs)+Math.min(...xs))/2;cy=(Math.max(...ys)+Math.min(...ys))/2;fitted=true}
  const imgs=new Map();
- const pinEls=pts.map(p=>{const vv=vget(p),st=vv?(vv.checkOutAt?'ok':'info'):'acc';
-  const e=h('div',{class:'mpin '+st,role:'button','aria-label':p.c.name,title:p.c.name,onclick:ev=>{ev.stopPropagation();if(moved)return;openVisit(p.c,date,p.s)}},p.s.seq||'+');
+ const pinEls=pins.map(p=>{
+  const e=h('div',{class:'mpin '+p.cls,role:'button','aria-label':p.name,title:p.name,onclick:ev=>{ev.stopPropagation();if(moved)return;p.click()}},p.text);
   pinsEl.append(e);return e});
  function update(){pend=false;if(!box.isConnected)return;const{W,H}=size();if(!fitted)fit();
   const tz=Math.min(z+1,19),f=2**(tz-z),ts=MX/f,left=cx-W/2,top=cy-H/2,n=2**tz;
@@ -744,18 +751,18 @@ function schematic(items,vget,date){
    let im=imgs.get(k);if(!im){im=h('img',{src:`https://tile.openstreetmap.org/${tz}/${xx}/${ty}.png`,alt:'',draggable:'false',referrerpolicy:'strict-origin-when-cross-origin'});imgs.set(k,im);tiles.append(im)}
    im.style.cssText=`left:${(tx*ts-left).toFixed(1)}px;top:${(ty*ts-top).toFixed(1)}px;width:${ts+0.5}px;height:${ts+0.5}px`}
   imgs.forEach((im,k)=>{if(!want.has(k)){im.remove();imgs.delete(k)}});
-  const P=pts.map(p=>[wx(p.ll[1],z)-left,wy(p.ll[0],z)-top]);
+  const xy=p=>[wx(p.ll[1],z)-left,wy(p.ll[0],z)-top],P=pins.map(xy);
   pinEls.forEach((e,i)=>{e.style.transform=`translate(${(P[i][0]-13).toFixed(1)}px,${(P[i][1]-13).toFixed(1)}px)`});
-  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);line.setAttribute('points',P.map(q=>q[0].toFixed(1)+','+q[1].toFixed(1)).join(' '));
-  S.mapv={key,z,cx,cy};box.dataset.z=z;box.dataset.cx=Math.round(cx)}
+  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);lineEls.forEach((e,i)=>e.setAttribute('points',lines[i].ll.map(ll=>xy({ll}).map(n=>n.toFixed(1)).join(',')).join(' ')));
+  S[slot]={key,z,cx,cy};box.dataset.z=z;box.dataset.cx=Math.round(cx)}
  const sched=()=>{if(!pend){pend=true;requestAnimationFrame(update)}};
  function zoom(d){const z2=Math.max(10,Math.min(19,z+d));if(z2===z)return;const k=2**(z2-z);cx*=k;cy*=k;z=z2;sched()}
  let sx=0,sy=0,down=false;
- box.addEventListener('pointerdown',e=>{if(e.target.closest('.mctl'))return;down=true;moved=false;sx=e.clientX;sy=e.clientY;try{box.setPointerCapture(e.pointerId)}catch(_){}});
- box.addEventListener('pointermove',e=>{if(!down)return;const dx=e.clientX-sx,dy=e.clientY-sy;if(!moved&&Math.abs(dx)+Math.abs(dy)<6)return;moved=true;cx-=dx;cy-=dy;sx=e.clientX;sy=e.clientY;sched()});
+ box.addEventListener('pointerdown',e=>{if(e.target.closest('.mctl'))return;down=true;moved=false;sx=e.clientX;sy=e.clientY;if(slot==='mapv')try{box.setPointerCapture(e.pointerId)}catch(_){}});
+ box.addEventListener('pointermove',e=>{if(!down)return;const dx=e.clientX-sx,dy=e.clientY-sy;if(!moved&&Math.abs(dx)+Math.abs(dy)<6)return;if(!moved&&slot!=='mapv')try{box.setPointerCapture(e.pointerId)}catch(_){}moved=true;cx-=dx;cy-=dy;sx=e.clientX;sy=e.clientY;sched()});
  const up=()=>{down=false;setTimeout(()=>{moved=false},0)};box.addEventListener('pointerup',up);box.addEventListener('pointercancel',up);
  const stop=e=>e.stopPropagation();
- const ctl=h('div',{class:'mctl',onpointerdown:stop},h('button',{'aria-label':'Phóng to',onclick:()=>zoom(1)},'+'),h('button',{'aria-label':'Thu nhỏ',onclick:()=>zoom(-1)},'−'),h('button',{'aria-label':'Vừa cả tuyến',title:'Vừa cả tuyến',onclick:()=>{fitted=false;sched()}},'⌖'));
+ const ctl=h('div',{class:'mctl',onpointerdown:stop},h('button',{'aria-label':'Phóng to',onclick:()=>zoom(1)},'+'),h('button',{'aria-label':'Thu nhỏ',onclick:()=>zoom(-1)},'−'),h('button',{'aria-label':fitTxt,title:fitTxt,onclick:()=>{fitted=false;sched()}},'⌖'));
  box.append(tiles,svg,pinsEl,ctl,h('a',{class:'attr',href:'https://www.openstreetmap.org/copyright',target:'_blank',rel:'noopener',onpointerdown:stop},'© OpenStreetMap'));
  setTimeout(update,0);if(window.ResizeObserver){try{new ResizeObserver(sched).observe(box)}catch(_){}}
  return box}
@@ -1275,6 +1282,38 @@ function vDash(){
   h('div',{style:'margin-top:6px'},h('button',{disabled:!os.length,onclick:()=>exportCsv(os)},'Sao chép CSV chi tiết dòng hàng')),
   h('div',{class:'sm mute',style:'margin-top:8px'},'Doanh thu = tổng tiền hàng của các đơn khớp bộ lọc. Chọn “Đơn đã thu tiền” nếu muốn tính theo tiền đã thu.'))}
 
+/* ---------- lộ trình 1 ngày của 1 sales (chỉ admin) ----------
+   Chỉ dùng dữ liệu lượt ghé có sẵn: giờ và GPS lúc check-in/check-out, điểm lệch xa nhất trong lượt ghé (trk). Đường nối là đường thẳng theo thứ tự thời gian. */
+const fmtKm=m=>m<1000?Math.round(m/10)*10+' m':(m/1000).toLocaleString('vi-VN',{maximumFractionDigits:1,minimumFractionDigits:1})+' km';
+function dayRoute(visits){
+ const ms=i=>new Date(i).getTime(),gl=g=>g&&g.lat!=null?[+g.lat,+g.lng]:null,dist=(a,b)=>distM({lat:a[0],lng:a[1]},b.join(','));
+ const stops=visits.filter(v=>v.checkInAt).sort((a,b)=>a.checkInAt.localeCompare(b.checkInAt)).map((v,i)=>{const c=C[v.custId],sg=c&&c.gps?c.gps.split(',').map(Number):null,own=gl(v.checkInGps);
+  return{v,c,n:i+1,name:c?c.name:v.custId,real:!!own,ll:own||(sg&&sg.length===2&&sg.every(isFinite)?sg:null),end:gl(v.checkOutGps),stay:v.checkOutAt?visMs(v):null}});
+ const pts=[];stops.forEach(s=>{if(s.ll)pts.push({t:ms(s.v.checkInAt),ll:s.ll});const k=s.v.trk;if(k&&k.at&&k.lat!=null&&k.max>MV_M)pts.push({t:ms(k.at),ll:[+k.lat,+k.lng]});if(s.end&&s.v.checkOutAt)pts.push({t:ms(s.v.checkOutAt),ll:s.end})});
+ pts.sort((a,b)=>a.t-b.t);
+ const legs=stops.slice(1).map((s,i)=>{const p=stops[i],from=p.end||p.ll;return{ms:p.v.checkOutAt?ms(s.v.checkInAt)-ms(p.v.checkOutAt):null,d:from&&s.ll?dist(from,s.ll):null}});
+ return{stops,legs,line:pts.map(p=>p.ll)}}
+function routeModal(rep,date){
+ const m=modal('Lộ trình '+rep.name+' · '+fmtD(date),()=>{
+  const r=dayRoute(S.visits.filter(v=>v.date===date&&v.repId===rep.id)),st=r.stops;
+  if(!st.length)return h('div',{class:'card mute'},'Chưa có lượt ghé trong ngày này.');
+  const stay=st.reduce((a,s)=>a+(s.stay||0),0),mv=r.legs.reduce((a,l)=>a+Math.max(0,l.ms||0),0),km=r.legs.reduce((a,l)=>a+(l.d||0),0),end=st[st.length-1],open=st.filter(s=>s.stay==null).length;
+  const bad=s=>(mvInfo(s.v)||{}).bad;
+  const pins=st.filter(s=>s.ll).map(s=>({ll:s.ll,cls:bad(s)?'bad':s.stay!=null?'ok':'info',name:s.name,text:s.n,click:()=>{const e=document.getElementById('lt'+s.n);if(e){e.scrollIntoView({block:'center',behavior:'smooth'});e.classList.add('hit');setTimeout(()=>e.classList.remove('hit'),1600)}}}));
+  const noLL=st.length-pins.length;
+  return h('div',null,
+   h('div',{class:'kpi'},[['Bắt đầu',fmtT(st[0].v.checkInAt),'check-in đầu tiên'],['Kết thúc',end.v.checkOutAt?fmtT(end.v.checkOutAt):date===TODAY?'Đang ghé':'Không rõ',end.v.checkOutAt?'check-out cuối':'chưa check-out'],['Tổng ở điểm bán',fmtDur(stay),st.length+' điểm'+(open?`, ${open} chưa check-out`:'')],['Giữa các điểm',fmtDur(mv),km?'≈ '+fmtKm(km)+' đường thẳng':'chưa đủ GPS']].map(x=>h('div',{class:'card'},h('div',{class:'sm mute'},x[0]),h('div',{class:'v'},x[1]),h('div',{class:'sm mute'},x[2])))),
+   pins.length?mapCore('rtv',rep.id+'|'+date,pins,[{ll:r.line,color:'#1d4ed8',dash:'6 5'}],'Vừa cả lộ trình'):h('div',{class:'card mute'},'Các lượt ghé này không có GPS nên không vẽ được bản đồ.'),
+   h('div',{class:'sm mute',style:'margin:6px 0'},'Số = thứ tự ghé. Đường nối thẳng giữa các điểm check-in và check-out, không phải đường chạy thật. Viền đỏ: đổi vị trí trên '+MV_M+' m trong lượt ghé.'+(noLL?` ${noLL} điểm không có GPS nên chỉ có trong danh sách.`:'')),
+   h('div',{class:'lt'},st.map((s,i)=>{const b=bad(s),l=r.legs[i];return[
+    h('div',{class:'lt-s',id:'lt'+s.n},h('span',{class:'mpin '+(b?'bad':s.stay!=null?'ok':'info')},s.n),h('div',{class:'grow'},h('div',{class:'row sp'},h('div',{class:'b'},s.name),h('div',{class:'b lt-d'},s.stay==null?'Chưa check-out':fmtDur(s.stay))),
+     h('div',{class:'sm mute'},fmtT(s.v.checkInAt)+(s.v.checkOutAt?' → '+fmtT(s.v.checkOutAt)+(s.v.result?' · '+s.v.result:''):'')+(s.v.planned?'':' · ngoài kế hoạch')),
+     s.c&&h('div',{class:'sm mute'},[s.c.addr,s.c.ward,s.c.dist].filter(Boolean).join(', ')),
+     !s.real&&h('div',{class:'sm mute'},s.ll?'Không có GPS check-in, dùng vị trí shop.':'Không có GPS check-in.'),
+     b&&h('span',{class:'chip bad'},`✕ Đổi vị trí ${mvInfo(s.v).d.toLocaleString('vi-VN')} m`))),
+    l&&h('div',{class:'lt-m sm'},l.ms==null?'Không rõ giờ rời điểm':l.ms<0?'Check-in điểm sau trước khi check-out điểm này':'Đến điểm sau: '+fmtDur(l.ms),l.d!=null&&` · ≈ ${fmtKm(l.d)}`)]})))});
+ m.live=true;return m}
+
 function vVisits(){
  const dates=[...new Set([TODAY,...stopRows().map(x=>x[0]),...S.visits.map(v=>v.date)])].sort().reverse();
  if(!S.vDate||!dates.includes(S.vDate))S.vDate=dates.find(d=>S.visits.some(v=>v.date===d))||dates.find(d=>stopRows().some(x=>x[0]===d))||TODAY;
@@ -1284,7 +1323,7 @@ function vVisits(){
    return h('div',{class:'card',style:'margin-top:10px'},h('div',{class:'row sp'},h('div',{class:'b'},s.name),h('div',{class:'sm mute'},`Kế hoạch ${plan.length} · đã ghé ${mv.length} · xong ${mv.filter(v=>v.checkOutAt).length}`)),
     mv.some(v=>v.checkOutAt)&&h('div',{class:'sm',style:'margin-top:4px'},h('span',{class:'chip info'},'Tổng thời gian ghé: '+fmtDur(mv.reduce((a,v)=>a+visMs(v),0))),' ',h('span',{class:'sm mute'},'TB '+fmtDur(mv.reduce((a,v)=>a+visMs(v),0)/mv.filter(v=>v.checkOutAt).length)+'/shop')),
     (n=>n>0&&h('div',{class:'sm',style:'margin-top:4px'},h('span',{class:'chip bad'},`✕ ${n} lượt đổi vị trí trên ${MV_M} m`)))(mv.filter(v=>(mvInfo(v)||{}).bad).length),
-    !mv.length&&h('div',{class:'sm mute',style:'margin-top:6px'},'Chưa có lượt ghé.'),
+    mv.length?h('button',{class:'s',style:'margin-top:8px',onclick:()=>routeModal(s,date)},'Xem lộ trình trên bản đồ'):h('div',{class:'sm mute',style:'margin-top:6px'},'Chưa có lượt ghé.'),
     mv.map(v=>{const c=C[v.custId],mi=mvInfo(v)||{};return h('div',{style:'border-top:1px solid var(--line);margin-top:8px;padding-top:8px'+(mi.bad?';border-left:4px solid var(--bad);padding-left:8px':'')},h('div',{class:'row sp'},h('div',{class:'b'},c?c.name:v.custId),h('span',{class:'chip '+(v.checkOutAt?'ok':'info')},v.checkOutAt?v.result:'Đang ghé')),c&&(c.addr||c.phone)&&h('div',{class:'sm',style:'margin-top:2px'},[c.addr,c.ward,c.dist].filter(Boolean).join(', '),c.phone&&[(c.addr||c.ward||c.dist)?' · ':'',h('a',{href:'tel:'+String(c.phone).replace(/[^\d+]/g,''),onclick:e=>e.stopPropagation()},c.phone)]),h('div',{class:'sm mute'},`${fmtT(v.checkInAt)}${v.checkOutAt?' → '+fmtT(v.checkOutAt)+' ('+fmtDur(visMs(v))+')':''}`+(v.distM!=null?` · cách shop ${v.distM} m`:'')+(v.planned?'':' · ngoài kế hoạch')),v.chkIn&&h('div',{style:'margin-top:4px'},h('span',{class:'sm mute'},'In: '),chkChips(v.chkIn)),v.chkOut&&h('div',{style:'margin-top:4px'},h('span',{class:'sm mute'},'Out: '),chkChips(v.chkOut)),mvRow(v),v.note&&h('div',{class:'sm'},v.note),h('div',{class:'row',style:'margin-top:4px'},photoBtn('Ảnh check-in',v.photoIn,v.driveIn),photoBtn('Ảnh check-out',v.photoOut,v.driveOut),v.checkInGps&&aBtn(pinLL(v.checkInGps),'Vị trí check-in')))}))}))}
 
 loadPrefs();applyTheme();draw();splash();boot();tkResume();
