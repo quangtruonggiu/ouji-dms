@@ -1038,6 +1038,39 @@ function pickCust(cb,title){const loc={q:''};const m=modal(title||'Chọn khách
   return h('div',null,h('input',{type:'search',placeholder:'Tìm theo tên, địa chỉ, mã khách…',value:loc.q,oninput:e=>{loc.q=e.target.value;const pos=e.target.selectionStart;m.refresh();const i=document.querySelector('.sheet input[type=search]');if(i){i.focus();try{i.setSelectionRange(pos,pos)}catch(_){}}}}),
    h('div',{style:'margin-top:8px'},h('button',{class:'s',style:'margin-bottom:8px',onclick:()=>{m.close();newCustModal(cb)}},'+ Khách hàng mới (chưa có trong danh sách)')),h('div',null,list.map(c=>h('div',{class:'card',style:'cursor:pointer;margin-bottom:6px',onclick:()=>{m.close();cb(c)}},h('div',{class:'b'},c.name,c.isNew?h('span',{class:'chip warn',style:'margin-left:6px'},'Mới'):null),h('div',{class:'sm mute'},[c.addr,c.ward,c.dist].filter(Boolean).join(', ')),h('span',{class:'chip acc'},c.outlet),' ',h('span',{class:'sm mute'},c.id)))),list.length===30&&h('div',{class:'sm mute'},'Chỉ hiện 30 kết quả đầu, gõ thêm để lọc.'))});return m}
 
+/* ---------- theo dõi vị trí trong lượt ghé (chỉ admin xem) ----------
+   Mốc là vị trí lúc chụp ảnh check-in. App theo dõi khi đang mở, đến lúc check-out. Màn hình sales không đổi.
+   Dữ liệu ở visits.trk {n,acc0,max,lat,lng,acc,at}; máy chủ không gửi trk về máy sales. */
+const MV_M=35,TK_MS=4*3600*1000;let TK={},tkId=null;
+const llS=g=>g.lat+','+g.lng;
+function tkSave(){try{localStorage.setItem('ouji_trk',JSON.stringify(TK))}catch(e){}}
+function tkStart(vid,g,live){if(!g)return;TK[vid]={t0:Date.now(),lat:g.lat,lng:g.lng,acc0:g.src==='phone'&&live&&live.acc||null,n:0,hit:0,max:0,sent:0};tkSave();tkRun()}
+function tkData(t){return{n:t.n,acc0:t.acc0,max:t.max,...(t.at?{lat:t.mla,lng:t.mlo,acc:t.acc,at:t.at}:{})}}
+function tkEnd(vid){delete TK[vid];tkSave();tkRun()}
+function tkRun(){Object.keys(TK).forEach(k=>{if(Date.now()-TK[k].t0>TK_MS)delete TK[k]});
+ const on=Object.keys(TK).length>0;
+ if(!on&&tkId!=null){navigator.geolocation.clearWatch(tkId);tkId=null}
+ if(on&&tkId==null&&navigator.geolocation)try{tkId=navigator.geolocation.watchPosition(tkPos,()=>{},{enableHighAccuracy:true,timeout:30000,maximumAge:5000})}catch(e){}}
+function tkPos(p){const g={lat:p.coords.latitude,lng:p.coords.longitude},acc=Math.round(p.coords.accuracy||0);
+ if(acc>MV_M)return;   // GPS đang yếu, bỏ qua để không báo nhầm
+ Object.keys(TK).forEach(k=>{const t=TK[k];if(Date.now()-t.t0>TK_MS){tkEnd(k);return}
+  const d=distM(g,llS(t));t.n++;t.hit=d>MV_M?t.hit+1:0;
+  if(d>t.max&&(d<=MV_M||t.hit>=2)){t.max=d;t.mla=g.lat;t.mlo=g.lng;t.acc=acc;t.at=new Date().toISOString()}   // vượt ngưỡng 2 lần liền mới tính
+  if(t.max>MV_M&&t.max>t.sent*2&&!t.busy&&!t.done&&S.db){const m=t.max;t.busy=1;S.db.doc('visits/'+k).update({trk:tkData(t)}).then(()=>{t.sent=m},()=>{}).finally(()=>{delete t.busy;tkSave()})}});
+ tkSave()}
+async function tkResume(){try{TK=JSON.parse(localStorage.getItem('ouji_trk')||'{}')||{};Object.values(TK).forEach(t=>{delete t.busy;delete t.done});
+ if(!Object.keys(TK).length||!navigator.permissions)return;
+ if((await navigator.permissions.query({name:'geolocation'})).state==='granted')tkRun()}catch(e){}}   // không tự bật hộp hỏi quyền
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&tkId!=null){navigator.geolocation.clearWatch(tkId);tkId=null;tkRun()}});
+/* độ lệch lớn nhất so với lúc chụp ảnh check-in: lấy từ theo dõi và từ ảnh check-out (có cả lượt ghé cũ) */
+function mvInfo(v){const a=v.checkInGps,k=v.trk,b=v.checkOutGps;if(!a)return{none:true};let r=null;
+ if(k&&k.n)r={d:k.max||0,g:k.at?{lat:k.lat,lng:k.lng}:null,at:k.at,acc:Math.max(k.acc0||0,k.acc||0)};
+ if(b){const d=distM(b,llS(a));if(!r||d>r.d)r={d,g:b,at:v.checkOutAt,out:true,acc:Math.max(k&&k.acc0||0,k&&k.accOut||0)}}
+ if(r)r.bad=r.d>MV_M;return r}
+function mvRow(v){const r=mvInfo(v);if(!r)return null;
+ return h('div',{style:'margin-top:4px'},h('span',{class:'sm mute'},'Vị trí: '),r.none?h('span',{class:'chip warn'},'! Không có GPS lúc check-in'):r.bad?h('span',{class:'chip bad'},`✕ Đổi vị trí ${r.d.toLocaleString('vi-VN')} m`):h('span',{class:'chip ok'},`✓ Không đổi vị trí (${r.d} m)`),
+  r.bad&&h('span',{class:'sm mute'},' '+(r.out?'lúc check-out':'khi đang ghé')+(r.at?' '+fmtT(r.at):'')+(r.acc>MV_M?` · GPS yếu ±${r.acc} m, nên xem lại`:'')))}
+
 function openVisit(c,date,stop){
  const vid=`${date}_${c.id}_${S.rep.id}`;const loc={photo:null,gps:undefined,busy:false,result:'Không đơn – còn hàng',note:'',shop:c.name};
  const m=modal(c.name,m=>{const v=vmap()[vid];
@@ -1045,7 +1078,7 @@ function openVisit(c,date,stop){
   if(!v)return h('div',null,info,photoPicker(loc,m,'Ảnh check-in (chụp mặt tiền shop)'),
    h('div',{class:'sm mute',style:'margin-top:8px'},'Khi chụp, app lấy vị trí và giờ của điện thoại rồi in lên ảnh. Hãy bấm Cho phép khi app hỏi quyền Vị trí. Admin sẽ thấy cảnh báo nếu ảnh cách shop xa hoặc lệch giờ.'),
    h('div',{style:'margin-top:12px'},h('button',{class:'p',disabled:!loc.photo||loc.busy||!S.db,onclick:async()=>{loc.busy=true;m.refresh();const now=new Date().toISOString(),chk=photoCheck(loc.exif,c.gps,Date.now(),loc.live),gps=chk.lat!=null?{lat:chk.lat,lng:chk.lng,src:chk.gpsSrc||'photo'}:null,pid='p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-     try{await S.db.doc('photos/'+pid).set({data:loc.photo,by:S.rep.id,at:now,name:fname(date,S.rep.id,c.id,c.name,'check-in')});const doc={id:vid,date,repId:S.rep.id,custId:c.id,seq:stop&&stop.seq||null,route:stop&&stop.route||null,planned:!!stop&&!!stop.route,checkInAt:now,checkInGps:gps,distM:chk.distM,chkIn:chk,photoIn:pid};await S.db.doc('visits/'+vid).set(doc);putLocal(S.visits,doc);toast('Đã check-in')}catch(e){toast(errMsg(e))}loc.busy=false;loc.photo=null;m.refresh();rerender()}},loc.busy?'Đang check-in…':'Check-in tại shop'),!S.db&&h('div',{class:'sm mute'},'Cần kết nối database để check-in.')));
+     try{await S.db.doc('photos/'+pid).set({data:loc.photo,by:S.rep.id,at:now,name:fname(date,S.rep.id,c.id,c.name,'check-in')});const doc={id:vid,date,repId:S.rep.id,custId:c.id,seq:stop&&stop.seq||null,route:stop&&stop.route||null,planned:!!stop&&!!stop.route,checkInAt:now,checkInGps:gps,distM:chk.distM,chkIn:chk,photoIn:pid};await S.db.doc('visits/'+vid).set(doc);putLocal(S.visits,doc);tkStart(vid,gps,loc.live);toast('Đã check-in')}catch(e){toast(errMsg(e))}loc.busy=false;loc.photo=null;m.refresh();rerender()}},loc.busy?'Đang check-in…':'Check-in tại shop'),!S.db&&h('div',{class:'sm mute'},'Cần kết nối database để check-in.')));
   if(!v.checkOutAt)return h('div',null,info,h('div',{class:'card'},h('div',{class:'row sp'},h('span',{class:'chip info'},'Đã check-in '+fmtT(v.checkInAt)),v.chkIn?null:(v.distM!=null&&h('span',{class:'chip ok'},`Cách shop ${v.distM} m`))),v.chkIn&&h('div',{style:'margin-top:6px'},chkChips(v.chkIn))),
    h('button',{class:'p',style:'width:100%',onclick:()=>{m.close();S.cust=c.id;S.tab='new';S.visitId=vid;draw();window.scrollTo(0,0)}},'Tạo đơn cho khách này'),
    h('label',null,'Kết quả viếng thăm'),(()=>{const ord=S.orders.some(o=>o.custId===c.id&&o.repId===S.rep.id&&o.date===date&&o.status!=='Rejected');
@@ -1054,7 +1087,7 @@ function openVisit(c,date,stop){
    h('label',null,'Ghi chú'),h('textarea',{oninput:e=>loc.note=e.target.value,placeholder:'Tồn kho, phản hồi của shop…'},loc.note),
    photoPicker(loc,m,'Ảnh check-out (bắt buộc, chụp mặt tiền shop)'),
    h('div',{style:'margin-top:12px'},h('button',{class:'p',disabled:!loc.photo||loc.busy,onclick:async()=>{loc.busy=true;m.refresh();const now=new Date().toISOString(),chk=photoCheck(loc.exif,c.gps,Date.now(),loc.live),gps=chk.lat!=null?{lat:chk.lat,lng:chk.lng,src:chk.gpsSrc||'photo'}:null;let pid=null;
-     try{if(loc.photo){pid='p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);await S.db.doc('photos/'+pid).set({data:loc.photo,by:S.rep.id,at:now,name:fname(date,S.rep.id,c.id,c.name,'check-out')})}const upd={checkOutAt:now,checkOutGps:gps,chkOut:chk,result:loc.result,note:loc.note,photoOut:pid};await S.db.doc('visits/'+vid).update(upd);putLocal(S.visits,{id:vid,...upd});toast('Đã check-out')}catch(e){toast(errMsg(e))}loc.busy=false;m.close();rerender()}},'Check-out')));
+     try{if(loc.photo){pid='p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);await S.db.doc('photos/'+pid).set({data:loc.photo,by:S.rep.id,at:now,name:fname(date,S.rep.id,c.id,c.name,'check-out')})}const upd={checkOutAt:now,checkOutGps:gps,chkOut:chk,result:loc.result,note:loc.note,photoOut:pid},tk=TK[vid];if(tk)tk.done=1;try{await S.db.doc('visits/'+vid).update(tk?{...upd,trk:{...tkData(tk),accOut:gps&&gps.src==='phone'&&loc.live&&loc.live.acc||null}}:upd)}catch(e){if(tk)delete tk.done;throw e}tkEnd(vid);putLocal(S.visits,{id:vid,...upd});toast('Đã check-out')}catch(e){toast(errMsg(e))}loc.busy=false;m.close();rerender()}},'Check-out')));
   return h('div',null,info,h('div',{class:'card'},h('div',{class:'row sp'},h('span',{class:'chip ok'},'Hoàn tất · '+v.result),h('span',{class:'sm mute'},`${fmtT(v.checkInAt)} → ${fmtT(v.checkOutAt)}`)),v.note&&h('div',{class:'sm',style:'margin-top:6px'},v.note),v.distM!=null&&h('div',{class:'sm mute'},`Cách shop ${v.distM} m lúc check-in`),v.chkOut&&h('div',{style:'margin-top:4px'},h('span',{class:'sm mute'},'Check-out: '),chkChips(v.chkOut))),photoBtn('Xem ảnh check-in',v.photoIn,v.driveIn),' ',photoBtn('Xem ảnh check-out',v.photoOut,v.driveOut))});m.live=true;return m}
 
 /* --- sales: new order --- */
@@ -1248,10 +1281,11 @@ function vVisits(){
   D.salesmen.filter(s=>s.role==='Sales').map(s=>{const plan=stopRows().filter(x=>x[0]===date&&x[3]===s.id),mv=vs.filter(v=>v.repId===s.id).sort((a,b)=>(a.checkInAt||'').localeCompare(b.checkInAt||''));
    return h('div',{class:'card',style:'margin-top:10px'},h('div',{class:'row sp'},h('div',{class:'b'},s.name),h('div',{class:'sm mute'},`Kế hoạch ${plan.length} · đã ghé ${mv.length} · xong ${mv.filter(v=>v.checkOutAt).length}`)),
     mv.some(v=>v.checkOutAt)&&h('div',{class:'sm',style:'margin-top:4px'},h('span',{class:'chip info'},'Tổng thời gian ghé: '+fmtDur(mv.reduce((a,v)=>a+visMs(v),0))),' ',h('span',{class:'sm mute'},'TB '+fmtDur(mv.reduce((a,v)=>a+visMs(v),0)/mv.filter(v=>v.checkOutAt).length)+'/shop')),
+    (n=>n>0&&h('div',{class:'sm',style:'margin-top:4px'},h('span',{class:'chip bad'},`✕ ${n} lượt đổi vị trí trên ${MV_M} m`)))(mv.filter(v=>(mvInfo(v)||{}).bad).length),
     !mv.length&&h('div',{class:'sm mute',style:'margin-top:6px'},'Chưa có lượt ghé.'),
-    mv.map(v=>{const c=C[v.custId];return h('div',{style:'border-top:1px solid var(--line);margin-top:8px;padding-top:8px'},h('div',{class:'row sp'},h('div',{class:'b'},c?c.name:v.custId),h('span',{class:'chip '+(v.checkOutAt?'ok':'info')},v.checkOutAt?v.result:'Đang ghé')),c&&(c.addr||c.phone)&&h('div',{class:'sm',style:'margin-top:2px'},[c.addr,c.ward,c.dist].filter(Boolean).join(', '),c.phone&&[(c.addr||c.ward||c.dist)?' · ':'',h('a',{href:'tel:'+String(c.phone).replace(/[^\d+]/g,''),onclick:e=>e.stopPropagation()},c.phone)]),h('div',{class:'sm mute'},`${fmtT(v.checkInAt)}${v.checkOutAt?' → '+fmtT(v.checkOutAt)+' ('+fmtDur(visMs(v))+')':''}`+(v.distM!=null?` · cách shop ${v.distM} m`:'')+(v.planned?'':' · ngoài kế hoạch')),v.chkIn&&h('div',{style:'margin-top:4px'},h('span',{class:'sm mute'},'In: '),chkChips(v.chkIn)),v.chkOut&&h('div',{style:'margin-top:4px'},h('span',{class:'sm mute'},'Out: '),chkChips(v.chkOut)),v.note&&h('div',{class:'sm'},v.note),h('div',{class:'row',style:'margin-top:4px'},photoBtn('Ảnh check-in',v.photoIn,v.driveIn),photoBtn('Ảnh check-out',v.photoOut,v.driveOut),v.checkInGps&&aBtn(pinLL(v.checkInGps),'Vị trí check-in')))}))}))}
+    mv.map(v=>{const c=C[v.custId],mi=mvInfo(v)||{};return h('div',{style:'border-top:1px solid var(--line);margin-top:8px;padding-top:8px'+(mi.bad?';border-left:4px solid var(--bad);padding-left:8px':'')},h('div',{class:'row sp'},h('div',{class:'b'},c?c.name:v.custId),h('span',{class:'chip '+(v.checkOutAt?'ok':'info')},v.checkOutAt?v.result:'Đang ghé')),c&&(c.addr||c.phone)&&h('div',{class:'sm',style:'margin-top:2px'},[c.addr,c.ward,c.dist].filter(Boolean).join(', '),c.phone&&[(c.addr||c.ward||c.dist)?' · ':'',h('a',{href:'tel:'+String(c.phone).replace(/[^\d+]/g,''),onclick:e=>e.stopPropagation()},c.phone)]),h('div',{class:'sm mute'},`${fmtT(v.checkInAt)}${v.checkOutAt?' → '+fmtT(v.checkOutAt)+' ('+fmtDur(visMs(v))+')':''}`+(v.distM!=null?` · cách shop ${v.distM} m`:'')+(v.planned?'':' · ngoài kế hoạch')),v.chkIn&&h('div',{style:'margin-top:4px'},h('span',{class:'sm mute'},'In: '),chkChips(v.chkIn)),v.chkOut&&h('div',{style:'margin-top:4px'},h('span',{class:'sm mute'},'Out: '),chkChips(v.chkOut)),mvRow(v),v.note&&h('div',{class:'sm'},v.note),h('div',{class:'row',style:'margin-top:4px'},photoBtn('Ảnh check-in',v.photoIn,v.driveIn),photoBtn('Ảnh check-out',v.photoOut,v.driveOut),v.checkInGps&&aBtn(pinLL(v.checkInGps),'Vị trí check-in'),mi.bad&&mi.g&&aBtn(pinLL(mi.g),'Vị trí lệch')))}))}))}
 
-loadPrefs();applyTheme();draw();splash();boot();
+loadPrefs();applyTheme();draw();splash();boot();tkResume();
 })();
 </script>
 <script>if('serviceWorker' in navigator&&location.protocol==='https:'||location.hostname==='127.0.0.1'){addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}))}</script>
