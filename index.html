@@ -99,6 +99,7 @@ html[data-theme=dark] .mapv .tiles{filter:invert(1) hue-rotate(180deg) brightnes
 .mpin.bad{border-color:var(--bad)!important;background:var(--bad-soft)!important}
 .lt-lg{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:8px 0}.lt-lg button{margin-left:auto}.lt-lg .ln{display:inline-block;width:24px;border-top:4px solid #1d4ed8;vertical-align:middle;margin-right:6px}.lt-lg .ln.d{border-top:3px dashed var(--mute)}
 .lt-s{display:flex;gap:10px;padding:8px;border-radius:10px;transition:background .3s}.lt-s.hit{background:var(--acc-soft)}.lt-s .mpin{flex:none;width:28px;height:28px;border-radius:50%;border:3px solid var(--ok);background:var(--ok-soft);font:700 12px/22px system-ui,sans-serif;text-align:center}.lt-s .mpin.info{border-color:var(--info);background:var(--info-soft)}.lt-s .grow{min-width:0}.lt-d{white-space:nowrap}
+.lt-l{color:var(--bad)}
 .lt-m{margin-left:21px;border-left:2px dashed var(--line);padding:6px 0 6px 24px;color:var(--mute)}
 .mapv .mctl{position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:6px}.mapv .mctl button{width:36px;height:36px;min-height:36px;padding:0;font-size:18px;box-shadow:0 1px 4px rgba(0,0,0,.35)}
 .mapv .attr{position:absolute;right:4px;bottom:2px;font-size:10px;background:rgba(255,255,255,.75);color:#333;padding:0 4px;border-radius:4px;text-decoration:none}
@@ -1067,10 +1068,10 @@ function tkPos(p){rtPos(p);const g={lat:p.coords.latitude,lng:p.coords.longitude
   if(t.max>MV_M&&t.max>t.sent*2&&!t.busy&&!t.done&&S.db){const m=t.max;t.busy=1;S.db.doc('visits/'+k).update({trk:tkData(t)}).then(()=>{t.sent=m},()=>{}).finally(()=>{delete t.busy;tkSave()})}});
  tkSave()}
 /* ---------- lộ trình trong ngày ----------
-   Bắt đầu từ lần check-in đầu tiên, ghi khi app đang mở; tự dừng khi quá RT_MS không check-in/check-out hoặc sang ngày mới.
+   Bắt đầu từ lần check-in đầu tiên, ghi khi app đang mở; không cần check-out. Tự dừng lúc RT_END, hoặc RT_MS sau lần check-in/check-out cuối nếu muộn hơn.
    Điểm [giây,lat,lng,sai số] gửi theo lô qua op 'track'; máy chủ chỉ cho admin đọc lại (bảng tracks). */
-const RT_MS=2*3600*1000,RT_ACC=60;let RT=null;
-const rtOn=()=>!!RT&&RT.day===todayISO()&&Date.now()-RT.act<RT_MS;
+const RT_END='18:00',RT_MS=2*3600*1000,RT_ACC=60;let RT=null;
+const rtOn=()=>!!RT&&RT.day===todayISO()&&(Date.now()-RT.act<RT_MS||Date.now()<new Date(RT.day+'T'+RT_END+':00+07:00').getTime());
 function rtSave(){try{localStorage.setItem('ouji_rt',JSON.stringify(RT))}catch(e){}}
 function rtTouch(){if(!S.rep||isAdmin())return;if(!RT||RT.rep!==S.rep.id)RT={rep:S.rep.id,q:[],last:null,f:Date.now()};RT.day=todayISO();RT.act=Date.now();rtSave();tkRun()}
 function rtPos(p){if(!RT)return;if(!rtOn()){rtFlush(true);tkRun();return}
@@ -1312,13 +1313,17 @@ function dayRoute(visits,track){
   return{v,c,n:i+1,name:c?c.name:v.custId,ll,real:!!own,in:ms(v.checkInAt),out:ms(v.checkOutAt),stay:v.checkOutAt?visMs(v):null}});
  if(!stops.length)return{stops,legs:[],segs:[],gpsN:0};
  const pts=[];stops.forEach(s=>{if(s.ll)pts.push({t:s.in,ll:s.ll,real:s.real});const o=gl(s.v.checkOutGps);if(s.out&&(o||s.ll))pts.push({t:s.out,ll:o||s.ll,real:!!o})});
- const tr=((track&&track.pts)||[]).map(p=>({t:p[0]*1000,ll:[p[1],p[2]],real:true,trk:true})).filter(p=>p.t>=stops[0].in);
+ const tr=((track&&track.pts)||[]).map(p=>({t:p[0]*1000,ll:[p[1],p[2]],acc:p[3],real:true,trk:true})).filter(p=>p.t>=stops[0].in);
  let last=null;tr.sort((a,b)=>a.t-b.t).forEach(p=>{if(last&&llDist(last.ll,p.ll)/Math.max(1,(p.t-last.t)/1000)>35)return;last=p;pts.push(p)});   // bỏ điểm nhảy trên 126 km/h
  pts.sort((a,b)=>a.t-b.t);
  const hops=[];for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i],d=llDist(a.ll,b.ll);hops.push({a,b,d,gps:a.real&&b.real&&(b.t-a.t<=LT_GAP||d<LT_NEAR)})}
  const segs=[];hops.forEach(x=>{const l=segs[segs.length-1];if(l&&l.gps===x.gps)l.ll.push(x.b.ll);else segs.push({gps:x.gps,ll:[x.a.ll,x.b.ll]})});
- const legs=stops.slice(1).map((s,i)=>{const p=stops[i],from=p.out||p.in,hs=hops.filter(x=>x.a.t>=from&&x.b.t<=s.in),d=hs.reduce((a,x)=>a+x.d,0),g=hs.reduce((a,x)=>a+(x.gps?x.d:0),0);
-  return{ms:p.out?s.in-p.out:null,d:p.ll&&s.ll?d:null,pct:d?g/d:0}});
+ // giờ rời điểm theo GPS: 2 điểm liền nhau cách chỗ check-in trên MV_M, trước check-out hoặc trước điểm kế tiếp
+ stops.forEach((s,i)=>{s.left=null;if(!s.real)return;const to=s.out||(stops[i+1]?stops[i+1].in:Infinity),w=pts.filter(p=>p.trk&&p.t>=s.in&&p.t<=to&&!(p.acc>MV_M));
+  for(let k=1;k<w.length;k++)if(llDist(s.ll,w[k-1].ll)>MV_M&&llDist(s.ll,w[k].ll)>MV_M){s.left=w[k-1].t;break}
+  if(!s.out&&s.left)s.est=s.left-s.in});
+ const legs=stops.slice(1).map((s,i)=>{const p=stops[i],go=p.out||p.left,from=go||p.in,hs=hops.filter(x=>x.a.t>=from&&x.b.t<=s.in),d=hs.reduce((a,x)=>a+x.d,0),g=hs.reduce((a,x)=>a+(x.gps?x.d:0),0);
+  return{ms:go?s.in-go:null,d:p.ll&&s.ll?d:null,pct:d?g/d:0}});
  return{stops,legs,segs,gpsN:tr.length}}
 function routeModal(rep,date){
  const loc={busy:true,trk:null,err:false};let m;
@@ -1326,7 +1331,7 @@ function routeModal(rep,date){
  m=modal('Lộ trình '+rep.name+' · '+fmtD(date),()=>{
   const r=dayRoute(S.visits.filter(v=>v.date===date&&v.repId===rep.id),loc.trk),st=r.stops;
   if(!st.length)return h('div',{class:'card mute'},'Chưa có lượt ghé trong ngày này.');
-  const stay=st.reduce((a,s)=>a+(s.stay||0),0),mv=r.legs.reduce((a,l)=>a+Math.max(0,l.ms||0),0),km=r.legs.reduce((a,l)=>a+(l.d||0),0),end=st[st.length-1];
+  const stay=st.reduce((a,s)=>a+(s.stay||s.est||0),0),mv=r.legs.reduce((a,l)=>a+Math.max(0,l.ms||0),0),km=r.legs.reduce((a,l)=>a+(l.d||0),0),end=st[st.length-1];
   const pins=st.filter(s=>s.ll).map(s=>({ll:s.ll,cls:(mvInfo(s.v)||{}).bad?'bad':s.out?'ok':'info',name:s.name,text:s.n,click:()=>{const e=document.getElementById('lt'+s.n);if(e){e.scrollIntoView({block:'center',behavior:'smooth'});e.classList.add('hit');setTimeout(()=>e.classList.remove('hit'),1600)}}}));
   const lines=r.segs.map(g=>g.gps?{ll:g.ll,color:'#1d4ed8',w:4,op:.9}:{ll:g.ll,color:'#5d6b67',dash:'5 6',op:.9});
   const noLL=st.length-pins.length;
@@ -1337,10 +1342,11 @@ function routeModal(rep,date){
    loc.err?h('div',{class:'note'},'Không tải được đường GPS giữa các điểm. Bản đồ đang nối thẳng các lượt ghé.'):!loc.busy&&!r.gpsN&&h('div',{class:'sm mute',style:'margin-bottom:8px'},'Ngày này không có GPS giữa các điểm. App chỉ ghi được khi đang mở trên màn hình.'),
    noLL>0&&h('div',{class:'sm mute'},noLL+' điểm không có GPS nên chỉ có trong danh sách.'),
    h('div',{class:'lt'},st.map((s,i)=>{const bad=(mvInfo(s.v)||{}).bad,l=r.legs[i];return[
-    h('div',{class:'lt-s',id:'lt'+s.n},h('span',{class:'mpin '+(bad?'bad':s.out?'ok':'info')},s.n),h('div',{class:'grow'},h('div',{class:'row sp'},h('div',{class:'b'},s.name),h('div',{class:'b lt-d'},s.stay==null?'Chưa check-out':fmtDur(s.stay))),
+    h('div',{class:'lt-s',id:'lt'+s.n},h('span',{class:'mpin '+(bad?'bad':s.out?'ok':'info')},s.n),h('div',{class:'grow'},h('div',{class:'row sp'},h('div',{class:'b'},s.name),h('div',{class:'b lt-d'},s.stay!=null?fmtDur(s.stay):s.est?'≈ '+fmtDur(s.est):'Chưa check-out')),
      h('div',{class:'sm mute'},fmtT(s.v.checkInAt)+(s.out?' → '+fmtT(s.v.checkOutAt):'')+(s.out?' · '+(s.v.result||''):'')+(s.v.planned?'':' · ngoài kế hoạch')),
      s.c&&h('div',{class:'sm mute'},[s.c.addr,s.c.ward,s.c.dist].filter(Boolean).join(', ')),
      !s.real&&h('div',{class:'sm mute'},s.ll?'Không có GPS check-in, dùng vị trí shop.':'Không có GPS check-in.'),
+     s.left&&h('div',{class:'sm lt-l'},s.out?`Rời điểm lúc ${fmtT(new Date(s.left).toISOString())} theo GPS, trước khi check-out`:`Rời điểm lúc ${fmtT(new Date(s.left).toISOString())} theo GPS, chưa check-out`),
      bad&&h('span',{class:'chip bad'},`✕ Đổi vị trí ${mvInfo(s.v).d.toLocaleString('vi-VN')} m`))),
     l&&h('div',{class:'lt-m sm'},l.ms==null?'Di chuyển: không rõ giờ rời điểm':l.ms<0?'Check-in điểm sau trước khi check-out điểm này':'Di chuyển '+fmtDur(l.ms),l.d!=null&&` · ≈ ${fmtKm(l.d)} (${l.pct>.8?'theo GPS':l.pct>.05?'một phần GPS':'đường thẳng'})`)]})))});
  m.live=true;load();return m}
