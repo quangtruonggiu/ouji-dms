@@ -1057,7 +1057,7 @@ function tkStart(vid,g,live){if(!g)return;TK[vid]={t0:Date.now(),lat:g.lat,lng:g
 function tkData(t){return{n:t.n,acc0:t.acc0,max:t.max,...(t.at?{lat:t.mla,lng:t.mlo,acc:t.acc,at:t.at}:{})}}
 function tkEnd(vid){delete TK[vid];tkSave();tkRun()}
 function tkRun(){Object.keys(TK).forEach(k=>{if(Date.now()-TK[k].t0>TK_MS)delete TK[k]});
- const on=Object.keys(TK).length>0||rtOn();
+ const on=Object.keys(TK).length>0||rtOn();rtWake();
  if(!on&&tkId!=null){navigator.geolocation.clearWatch(tkId);tkId=null}
  if(on&&tkId==null&&navigator.geolocation)try{tkId=navigator.geolocation.watchPosition(tkPos,()=>{},{enableHighAccuracy:true,timeout:30000,maximumAge:5000})}catch(e){}}
 function tkPos(p){rtPos(p);const g={lat:p.coords.latitude,lng:p.coords.longitude},acc=Math.round(p.coords.accuracy||0);
@@ -1070,25 +1070,30 @@ function tkPos(p){rtPos(p);const g={lat:p.coords.latitude,lng:p.coords.longitude
 /* ---------- lộ trình trong ngày ----------
    Bắt đầu từ lần check-in đầu tiên, ghi khi app đang mở; không cần check-out. Tự dừng lúc RT_END, hoặc RT_MS sau lần check-in/check-out cuối nếu muộn hơn.
    Điểm [giây,lat,lng,sai số] gửi theo lô qua op 'track'; máy chủ chỉ cho admin đọc lại (bảng tracks). */
-const RT_END='18:00',RT_MS=2*3600*1000,RT_ACC=60;let RT=null;
+const RT_END='18:00',RT_MS=2*3600*1000,RT_ACC=100;let RT=null,rtWl=null;
 const rtOn=()=>!!RT&&RT.day===todayISO()&&(Date.now()-RT.act<RT_MS||Date.now()<new Date(RT.day+'T'+RT_END+':00+07:00').getTime());
 function rtSave(){try{localStorage.setItem('ouji_rt',JSON.stringify(RT))}catch(e){}}
 function rtTouch(){if(!S.rep||isAdmin())return;if(!RT||RT.rep!==S.rep.id)RT={rep:S.rep.id,q:[],last:null,f:Date.now()};RT.day=todayISO();RT.act=Date.now();rtSave();tkRun()}
+const rtTk=()=>{try{return!!localStorage.getItem('ouji_tk')}catch(e){return false}};
+/* web không đọc được GPS khi tắt màn hình, nên giữ màn hình sáng khi app đang mở và đang ghi */
+async function rtWake(){const on=rtOn()&&document.visibilityState==='visible'&&(!S.rep||S.rep.id===RT.rep);
+ if(!on){if(rtWl){try{rtWl.release()}catch(e){}rtWl=null}return}
+ if(rtWl&&!rtWl.released||!navigator.wakeLock)return;try{rtWl=await navigator.wakeLock.request('screen')}catch(e){}}
 function rtPos(p){if(!RT)return;if(!rtOn()){rtFlush(true);tkRun();return}
- if(!S.rep||S.rep.id!==RT.rep)return;
+ if(S.rep?S.rep.id!==RT.rep:!rtTk())return;   // lúc app đang mở lại chưa có S.rep: ghi luôn nếu còn đăng nhập
  const acc=Math.round(p.coords.accuracy||0);if(acc>RT_ACC)return;
  const t=Math.round((p.timestamp||Date.now())/1000),a=[t,+p.coords.latitude.toFixed(6),+p.coords.longitude.toFixed(6),acc],l=RT.last;
- if(l&&(t<=l[0]||(t-l[0]<120&&distM({lat:a[1],lng:a[2]},l[1]+','+l[2])<20)))return;
+ if(l&&(t<=l[0]||(t-l[0]<120&&distM({lat:a[1],lng:a[2]},l[1]+','+l[2])<Math.max(20,acc/2))))return;
  RT.last=a;RT.q.push(a);if(RT.q.length>1500)RT.q.shift();rtSave();rtFlush()}
 function rtFlush(now){if(!RT||RT.busy||!RT.q.length||!S.token||!S.rep||S.rep.id!==RT.rep)return;
  if(!now&&Date.now()-RT.f<180000)return;
  const me=RT,pts=me.q.slice(0,300),end=pts[pts.length-1][0];me.f=Date.now();me.busy=1;
  GS.call({op:'track',token:S.token,now:Date.now(),pts}).then(()=>{me.q=me.q.filter(x=>x[0]>end)},()=>{}).finally(()=>{delete me.busy;if(RT===me)rtSave()})}
 async function tkResume(){try{TK=JSON.parse(localStorage.getItem('ouji_trk')||'{}')||{};Object.values(TK).forEach(t=>{delete t.busy;delete t.done});
- try{RT=JSON.parse(localStorage.getItem('ouji_rt')||'null')}catch(e){RT=null}if(RT)delete RT.busy;
+ try{if(!RT)RT=JSON.parse(localStorage.getItem('ouji_rt')||'null');if(RT&&tkId==null)delete RT.busy}catch(e){RT=null}
  if(!(Object.keys(TK).length||rtOn())||!navigator.permissions)return;
  if((await navigator.permissions.query({name:'geolocation'})).state==='granted')tkRun()}catch(e){}}   // không tự bật hộp hỏi quyền
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){rtFlush(true);return}if(tkId!=null){navigator.geolocation.clearWatch(tkId);tkId=null;tkRun()}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){rtFlush(true);return}if(tkId!=null){navigator.geolocation.clearWatch(tkId);tkId=null;tkRun();if(rtOn())navigator.geolocation.getCurrentPosition(tkPos,()=>{},{enableHighAccuracy:true,timeout:15000,maximumAge:0})}else if(rtOn())tkResume()});   // mở lại app: lấy ngay 1 điểm
 /* độ lệch lớn nhất so với lúc chụp ảnh check-in: lấy từ theo dõi và từ ảnh check-out (có cả lượt ghé cũ) */
 function mvInfo(v){const a=v.checkInGps,k=v.trk,b=v.checkOutGps;if(!a)return{none:true};let r=null;
  if(k&&k.n)r={d:k.max||0,g:k.at?{lat:k.lat,lng:k.lng}:null,at:k.at,acc:Math.max(k.acc0||0,k.acc||0)};
@@ -1105,7 +1110,7 @@ function openVisit(c,date,stop){
  const m=modal(c.name,m=>{const v=vmap()[vid];
   const info=h('div',{class:'card'},h('div',{class:'sm mute'},[c.addr,c.ward,c.dist].filter(Boolean).join(', ')),h('div',{class:'sm'},h('span',{class:'chip acc'},c.outlet),c.phone&&` · ${c.phone}`),mapLinks(c),stop&&stop.note&&h('div',{class:'sm',style:'margin-top:6px;color:var(--warn)'},stop.note),!c.gps&&h('div',{class:'sm mute',style:'margin-top:6px'},'Shop chưa có tọa độ – lần check-in đầu sẽ dùng để cập nhật vị trí.'));
   if(!v)return h('div',null,info,photoPicker(loc,m,'Ảnh check-in (chụp mặt tiền shop)'),
-   h('div',{class:'sm mute',style:'margin-top:8px'},'Khi chụp, app lấy vị trí và giờ của điện thoại rồi in lên ảnh. Hãy bấm Cho phép khi app hỏi quyền Vị trí. Admin sẽ thấy cảnh báo nếu ảnh cách shop xa hoặc lệch giờ. Từ lần check-in đầu tiên trong ngày, app ghi lộ trình di chuyển khi app đang mở.'),
+   h('div',{class:'sm mute',style:'margin-top:8px'},'Khi chụp, app lấy vị trí và giờ của điện thoại rồi in lên ảnh. Hãy bấm Cho phép khi app hỏi quyền Vị trí. Admin sẽ thấy cảnh báo nếu ảnh cách shop xa hoặc lệch giờ.'),
    h('div',{style:'margin-top:12px'},h('button',{class:'p',disabled:!loc.photo||loc.busy||!S.db,onclick:async()=>{loc.busy=true;m.refresh();const now=new Date().toISOString(),chk=photoCheck(loc.exif,c.gps,Date.now(),loc.live),gps=chk.lat!=null?{lat:chk.lat,lng:chk.lng,src:chk.gpsSrc||'photo'}:null,pid='p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
      try{await S.db.doc('photos/'+pid).set({data:loc.photo,by:S.rep.id,at:now,name:fname(date,S.rep.id,c.id,c.name,'check-in')});const doc={id:vid,date,repId:S.rep.id,custId:c.id,seq:stop&&stop.seq||null,route:stop&&stop.route||null,planned:!!stop&&!!stop.route,checkInAt:now,checkInGps:gps,distM:chk.distM,chkIn:chk,photoIn:pid};await S.db.doc('visits/'+vid).set(doc);putLocal(S.visits,doc);tkStart(vid,gps,loc.live);rtTouch();toast('Đã check-in')}catch(e){toast(errMsg(e))}loc.busy=false;loc.photo=null;m.refresh();rerender()}},loc.busy?'Đang check-in…':'Check-in tại shop'),!S.db&&h('div',{class:'sm mute'},'Cần kết nối database để check-in.')));
   if(!v.checkOutAt)return h('div',null,info,h('div',{class:'card'},h('div',{class:'row sp'},h('span',{class:'chip info'},'Đã check-in '+fmtT(v.checkInAt)),v.chkIn?null:(v.distM!=null&&h('span',{class:'chip ok'},`Cách shop ${v.distM} m`))),v.chkIn&&h('div',{style:'margin-top:6px'},chkChips(v.chkIn))),
