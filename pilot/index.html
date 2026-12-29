@@ -104,7 +104,7 @@ html[data-theme=dark] .mapv .tiles{filter:invert(1) hue-rotate(180deg) brightnes
 .mapv .mctl{position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:6px}.mapv .mctl button{width:36px;height:36px;min-height:36px;padding:0;font-size:18px;box-shadow:0 1px 4px rgba(0,0,0,.35)}
 .mapv .attr{position:absolute;right:4px;bottom:2px;font-size:10px;background:rgba(255,255,255,.75);color:#333;padding:0 4px;border-radius:4px;text-decoration:none}
 .pm-st{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}.pm-m{font-size:12px;font-weight:600;padding:2px 7px;border-radius:7px;background:var(--line);color:var(--mute)}.pm-m.ok{background:var(--ok-soft);color:var(--ok)}.pm-m.warn{background:var(--warn-soft);color:var(--warn)}.pm-m.bad,.pm-m.miss{background:var(--bad-soft);color:var(--bad)}.pm-img{margin-top:6px}
-.pbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 14px;background:#7c2d12;color:#fff;font-size:13px}.pbar button{min-height:32px;padding:2px 10px;font-size:13px}.pbar button.on{font-weight:700;outline:2px solid #fff}
+.plbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 14px;background:#7c2d12;color:#fff;font-size:13px}.plbar button{min-height:32px;padding:2px 10px;font-size:13px}.plbar button.on{font-weight:700;outline:2px solid #fff}
 </style>
 </head>
 <body>
@@ -206,7 +206,7 @@ const GS={async call(q){const adm=pRole()==='admin',who={ok:true,uid:adm?'admin'
  if(q.op==='doc'){const x=pdb.rows[q.path];if(q.act==='get')return{d:x?x.d:null};if(q.path.startsWith('photos/'))return{ok:true};
   if(q.act==='delete')delete pdb.rows[q.path];else pPut(q.path,q.act==='update'?{...(x&&x.d),...q.data}:q.data);pSave();return{ok:true}}
  throw{code:'forbidden'}}};
-const pBar=document.createElement('div');pBar.className='pbar';
+const pBar=document.createElement('div');pBar.className='plbar';
 pBar.append('BẢN PILOT, chỉ lưu trên máy này',...[['sales','Màn hình sales'],['admin','Màn hình admin']].map(x=>h('button',{class:pRole()===x[0]?'on':'',onclick:()=>{PLS.setItem('role',x[0]);location.reload()}},x[1])));
 root.before(pBar);
 function makeDb(){
