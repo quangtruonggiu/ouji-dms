@@ -1250,8 +1250,8 @@ function vDash(){
  const byD={};os.forEach(o=>byD[o.date]=(byD[o.date]||0)+(o.gross||0));const vals=ds.map(d=>byD[d]||0);
  const byG={},byS={};os.forEach(o=>(o.lines||[]).forEach(l=>{const p=P[l.sku],k=p?`${p.brand} ${p.line} ${p.pack}`:l.name;(byG[k]=byG[k]||{label:k,qty:0,v:0}).qty+=l.qty;byG[k].v+=l.amount;(byS[l.sku]=byS[l.sku]||{label:l.name,qty:0,v:0}).qty+=l.qty;byS[l.sku].v+=l.amount}));
  const byGift={},gt={MAIN:{q:0,v:0},BUNDLE:{q:0,v:0}};allG.forEach(g=>{const k=g.type+'|'+g.name;(byGift[k]=byGift[k]||{label:g.name,type:g.type,v:0,val:0}).v+=g.qty;byGift[k].val+=giftVal(g);gt[g.type].q+=g.qty;gt[g.type].v+=giftVal(g)});
- const reps=D.salesmen.filter(s=>s.role==='Sales').map(s=>{const m=os.filter(o=>o.repId===s.id);return{s,n:m.length,rev:sum(m),gv:m.flatMap(o=>o.gifts||[]).reduce((t,g)=>t+giftVal(g),0)}});
- const outs=OUTLET_ALL.map(t=>{const m=os.filter(o=>o.outlet===t);return{t,n:m.length,rev:sum(m)}}).filter(x=>x.n);
+ const reps=D.salesmen.filter(s=>s.role==='Sales').map(s=>{const m=os.filter(o=>o.repId===s.id);return{s,n:m.length,rev:sum(m),gv:m.flatMap(o=>o.gifts||[]).reduce((t,g)=>t+giftVal(g),0)}}).sort((x,y)=>y.rev-x.rev);
+ const outs=OUTLET_ALL.map(t=>{const m=os.filter(o=>o.outlet===t);return{t,n:m.length,rev:sum(m)}}).filter(x=>x.n).sort((x,y)=>y.rev-x.rev);
  const byC={};os.forEach(o=>{(byC[o.custId]=byC[o.custId]||{label:o.custName,sub:o.repName,v:0}).v+=o.gross||0});
  const delta=prevRev?Math.round((rev-prevRev)/prevRev*100):null;
  const setP=p=>{f.period=p;f.off=0;if(p==='custom'&&!f.from){f.from=addD(TODAY,-6);f.to=TODAY}draw()};
